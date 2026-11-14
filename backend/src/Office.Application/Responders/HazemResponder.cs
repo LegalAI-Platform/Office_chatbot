@@ -161,6 +161,7 @@ public sealed class HazemResponder(
         TextKeys.HumanRequest, TextKeys.HandoffWaiting, TextKeys.ServiceDetail, TextKeys.ExistingMatter, TextKeys.UrfRequest,
         TextKeys.BookingNoSlots, TextKeys.BookingUnavailable, TextKeys.BookingRefundRequested, TextKeys.BookingCancelled,
         TextKeys.RatingLow, TextKeys.ColleagueReceived, TextKeys.PressReceived, TextKeys.VendorReceived,
+        TextKeys.ExistingClientFollow, // v1.116
     };
 
     /// <summary>
@@ -309,6 +310,7 @@ public sealed class HazemResponder(
         plan.PhoneCallOn = Active(TextKeys.AskCallAppPhone) && Active(TextKeys.BtnAppPhone) && Active(TextKeys.BtnAppsList);
         plan.OfficeWindow = bookingSettings.OfficeWindow; // v1.115: B-06 with the office's hours
         plan.AskNeedOn = Active(TextKeys.AskNeed) && Active(TextKeys.BtnServicesList) && Active(TextKeys.BtnTalkToOffice);
+        plan.ClientButtonOn = Active(TextKeys.BtnExistingClient) && Active(TextKeys.ExistingClientFollow); // v1.116
         plan.UrgentButtonOn = Active(TextKeys.BtnBookUrgent);
         plan.CaseAnswersOn = new[] { TextKeys.UrfGuardianCan, TextKeys.UrfOptionCan, TextKeys.UrfGuardianCannot, TextKeys.UrfAgeCannot, TextKeys.UrfGuardianClosed, TextKeys.BtnYes, TextKeys.BtnNo }.All(Active); // v1.84
         plan.GuardianNeededOn = Active(TextKeys.UrfGuardianNeeded); // v1.86
@@ -543,6 +545,10 @@ public sealed class HazemResponder(
                 else if (row.IsMenu)
                 {
                     flow.ShowServices(); // v1.32: the welcome's «خدمات المكتب»
+                }
+                else if (row.IsClient)
+                {
+                    flow.FollowMatter(); // v1.116: «📁 أنا موكل حالي»
                 }
                 else
                 {
@@ -1319,16 +1325,12 @@ public sealed class HazemResponder(
             }
 
             var key = back ? TextKeys.WelcomeChoose : TextKeys.Welcome;
-            plan.Ask(key, new ReplyChoices(InteractivePayload.Buttons,
-            [
-                new ReplyChoice(ServiceRow.Id(ServiceRow.Menu), TextKeys.BtnServicesList),
-                new ReplyChoice(ServiceRow.Id(ServiceRow.Tell), TextKeys.RowTell),
-            ]), fallback: TextKeys.ConsultationOffer); // never a silent first answer while the welcome is switched off
+            plan.Ask(key, WelcomeChoices(), fallback: TextKeys.ConsultationOffer); // never a silent first answer while the welcome is switched off
             Check(Intake.MoveTo(IntakeState.OfferSent));
         }
 
         /// <summary>
-        /// TASK 18 (3.3): «أنا حازم… محتاج إيه؟» never comes bare: the welcome's two buttons go under it, so he can always pick.
+        /// TASK 18 (3.3): «أنا حازم… محتاج إيه؟» never comes bare: the welcome's buttons go under it, so he can always pick.
         /// </summary>
         private void AboutHazem()
         {
@@ -1338,11 +1340,45 @@ public sealed class HazemResponder(
                 return;
             }
 
-            plan.Ask(TextKeys.AboutHazem, new ReplyChoices(InteractivePayload.Buttons,
+            plan.Ask(TextKeys.AboutHazem, WelcomeChoices());
+        }
+
+        /// <summary>
+        /// The welcome's buttons: «خدمات المكتب» and «💬 أحكي مشكلتي» (v1.32), and v1.116's «📁 أنا موكل حالي» third (WhatsApp shows
+        /// three at most) while it and its answer are approved; off in «النصوص», the two as before.
+        /// </summary>
+        private ReplyChoices WelcomeChoices()
+        {
+            List<ReplyChoice> choices =
             [
-                new ReplyChoice(ServiceRow.Id(ServiceRow.Menu), TextKeys.BtnServicesList),
-                new ReplyChoice(ServiceRow.Id(ServiceRow.Tell), TextKeys.RowTell),
-            ]));
+                new(ServiceRow.Id(ServiceRow.Menu), TextKeys.BtnServicesList),
+                new(ServiceRow.Id(ServiceRow.Tell), TextKeys.RowTell),
+            ];
+            if (plan.ClientButtonOn)
+            {
+                choices.Add(new(ServiceRow.Id(ServiceRow.Client), TextKeys.BtnExistingClient));
+            }
+
+            return new ReplyChoices(InteractivePayload.Buttons, choices);
+        }
+
+        /// <summary>
+        /// v1.116 (the owner, 2026-11-14: «كنت عايز اضيف زرار موكل حالي… بحيث ان لما يدوس عليه يتبعت على طول مهمة ان في حد عايز
+        /// يكلم موظف في المكتب», and on the plan «تمام نفّذ»): «📁 أنا موكل حالي» was pressed. No AI: the office at once, with a
+        /// current client's task (his own staff member's when his number is on the list, B-14), and with Chatwoot on the
+        /// conversation goes to the office as «أكلم حد من المكتب» does (B-12). Hazem neither confirms nor denies that he is a
+        /// client (B-04): «بلّغت المكتب إن حضرتك عايز تتابع موضوعك». The neutral text if the answer was switched off since.
+        /// </summary>
+        public void FollowMatter()
+        {
+            WordsToOffice();
+            plan.Say(TextKeys.ExistingClientFollow, TextKeys.ExistingMatter);
+            plan.Task(PendingTask.ExistingClientMessage, list.ExistingClient?.StaffId);
+            Check(Intake.MoveTo(IntakeState.HandedToStaff));
+            if (handoffEnabled)
+            {
+                Check(State.Conversation.ClientAskedForStaff()); // B-12: Hazem stays silent from now on
+            }
         }
 
         /// <summary>
@@ -2353,7 +2389,21 @@ public sealed class HazemResponder(
                 default:
                     if (!Intake.ExistingQuestionAsked)
                     {
-                        plan.Say(TextKeys.ExistingOrNew); // asked once only
+                        // asked once only; v1.116: with its two answers as buttons, «📁 أنا موكل حالي» and «خدمات المكتب», while
+                        // the first is approved (he never sees the welcome)
+                        if (plan.ClientButtonOn)
+                        {
+                            plan.Ask(TextKeys.ExistingOrNew, new ReplyChoices(InteractivePayload.Buttons,
+                            [
+                                new ReplyChoice(ServiceRow.Id(ServiceRow.Client), TextKeys.BtnExistingClient),
+                                new ReplyChoice(ServiceRow.Id(ServiceRow.Menu), TextKeys.BtnServicesList),
+                            ]));
+                        }
+                        else
+                        {
+                            plan.Say(TextKeys.ExistingOrNew);
+                        }
+
                         Intake.MarkExistingQuestionAsked();
                     }
                     else
@@ -4166,6 +4216,9 @@ public sealed class HazemResponder(
 
         /// <summary>v1.115: «وصلني اللي بعته 👍 محتاج المكتب يساعد حضرتك في إيه بخصوصه؟» and its two buttons are approved.</summary>
         public bool AskNeedOn { get; set; }
+
+        /// <summary>v1.116: «📁 أنا موكل حالي» and the answer after it are approved: the button shows under the welcome.</summary>
+        public bool ClientButtonOn { get; set; }
 
         /// <summary>A staff task, due by the B-06 table (v1.115: with the office's hours).</summary>
         public void Task(string kind, Guid? staffId = null)

@@ -677,9 +677,16 @@ public sealed record ServiceRow(string Code, Classification? AsClassification)
     /// <summary>v1.39 (TASK 16): «أكلم حد من المكتب» under repeat_choice: as «عايز أكلم حد».</summary>
     public const string Human = "human";
 
+    /// <summary>
+    /// v1.116: «📁 أنا موكل حالي», the welcome's third button and the listed client's: the office at once, as his matter.
+    /// </summary>
+    public const string Client = "client";
+
     public bool IsTell => Code == Tell;
 
     public bool IsMenu => Code == Menu;
+
+    public bool IsClient => Code == Client;
 
     public static string Id(string code) => Prefix + code;
 
@@ -704,6 +711,7 @@ public sealed record ServiceRow(string Code, Classification? AsClassification)
             Opinion => As(Intent.ServiceByName, Service.WrittenOpinion),
             Urf => As(Intent.ServiceByName, Service.UrfUnclear),
             Human => As(Intent.HumanRequest, null),
+            Client => As(Intent.ExistingMatter, null),
             Tell => null,
             _ => null,
         };
