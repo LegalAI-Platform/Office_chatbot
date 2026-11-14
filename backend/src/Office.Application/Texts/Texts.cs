@@ -308,6 +308,10 @@ public static class TextKeys
     // v1.115 (the owner, 2026-11-14): B-06 said to the client outside the office's hours, and what he needs asked once he told it.
     public const string OfficeAnswersLater = "office_answers_later"; // «المكتب بيرد من {{opens}} لـ {{closes}}، فحد من المكتب هيرد … {{day}} من الساعة {{opens}} 🙏»
     public const string AskNeed = "ask_need";                         // «وصلني اللي بعته 👍 محتاج المكتب يساعد حضرتك في إيه بخصوصه؟»
+
+    // v1.116 (the owner, 2026-11-14): a current client reaches the office from the welcome's third button, without the AI.
+    public const string BtnExistingClient = "btn_existing_client";         // «📁 أنا موكل حالي»
+    public const string ExistingClientFollow = "existing_client_follow";   // «تمام، بلّغت المكتب إن حضرتك عايز تتابع موضوعك…»
     public const string Greeting2 = "greeting_2";                   // more wordings, taken in turn (3.6)
     public const string Greeting3 = "greeting_3";
     public const string TopicReceived2 = "topic_received_2";
