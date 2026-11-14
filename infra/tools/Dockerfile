@@ -3,7 +3,8 @@
 # Windows and Linux.
 FROM alpine:3.22.6
 
-RUN apk add --no-cache \
+# branch nehad (security scan): the base's packages as fixed since (musl, zlib)
+RUN apk upgrade --no-cache && apk add --no-cache \
       bash coreutils curl jq openssl tzdata \
       postgresql16-client \
       redis \

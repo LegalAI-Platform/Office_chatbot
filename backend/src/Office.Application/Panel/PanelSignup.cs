@@ -241,6 +241,7 @@ public sealed class PanelSignup(
         user.FailedLogins = 0;
         user.LockoutEnd = null;
         await users.UpdateAsync(user, ct);
+        await users.ClearFailuresAsync(user.Id, ct); // 0079: the sources locked out of it too
         await users.AuditAsync(null, "password.reset_by_code", user.Id, PanelAccounts.Empty, ct);
         await mailer.SendAsync(PanelMails.PasswordChanged(user), ct);
         return PanelResult<bool>.Ok(true);
@@ -558,10 +559,15 @@ public sealed class PanelTwoFactor(
     /// The second step of a sign-in: the password was right a moment ago (same security stamp).
     /// A wrong code counts towards the lockout like a wrong password.
     /// </summary>
-    public async Task<PanelResult<PanelUser>> SecondStepAsync(Guid userId, string stamp, string? code, CancellationToken ct)
+    public Task<PanelResult<PanelUser>> SecondStepAsync(Guid userId, string stamp, string? code, CancellationToken ct) =>
+        SecondStepAsync(userId, stamp, code, PanelAccounts.UnknownSource, ct);
+
+    /// <summary>0079: <paramref name="source"/> is the client's address, like the password's step.</summary>
+    public async Task<PanelResult<PanelUser>> SecondStepAsync(Guid userId, string stamp, string? code, string source, CancellationToken ct)
     {
         var user = await users.FindAsync(userId, ct);
-        if (user is not { Active: true, TotpEnabled: true } || user.SecurityStamp != stamp || user.IsLocked(clock.GetUtcNow()))
+        if (user is not { Active: true, TotpEnabled: true } || user.SecurityStamp != stamp || user.IsLocked(clock.GetUtcNow())
+            || await accounts.SourceLockedAsync(user.Id, source, ct))
         {
             return new(PanelOutcome.Forbidden, Error: PanelSignup.InvalidCode);
         }
@@ -569,12 +575,13 @@ public sealed class PanelTwoFactor(
         var recovery = IsRecoveryCode(code);
         if (!await AnyCodeAsync(user, code, ct))
         {
-            await accounts.FailedSecondStepAsync(user, ct);
+            await accounts.FailedSecondStepAsync(user, source, ct);
             return new(PanelOutcome.Forbidden, Error: PanelSignup.InvalidCode);
         }
 
-        await accounts.CompleteSignInAsync(user, recovery ? "recovery_code" : "authenticator", ct);
-        return PanelResult<PanelUser>.Ok(user);
+        return await accounts.CompleteSignInAsync(user, recovery ? "recovery_code" : "authenticator", source, ct)
+            ? PanelResult<PanelUser>.Ok(user)
+            : new(PanelOutcome.Forbidden, Error: PanelSignup.InvalidCode);
     }
 
     private async Task TurnOffAsync(PanelUser user, CancellationToken ct)

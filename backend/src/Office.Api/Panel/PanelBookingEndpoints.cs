@@ -76,6 +76,16 @@ public static class PanelBookingEndpoints
                 : Results.Ok(await b.AppointmentsAsync(f, t, ct));
         });
 
+        // 0078 (branch nehad): «حجز جديد» from the panel. It verifies a payment (the person saw the transfer), so it needs
+        // payments.verify too, like a receipt's review.
+        booking.MapPost("/appointments", async (NewAppointmentRequest? body, HttpContext ctx, PanelBooking b, CancellationToken ct) =>
+            await b.AddAppointmentAsync(ctx.CurrentUser().Id, body, ct) switch
+            {
+                { Error: null, Id: { } id } r => Results.Created($"/api/panel/booking/appointments/{id}", new { id, told = r.Told }),
+                { Error: PanelBooking.ErrInvalid or PanelBooking.ErrInvalidPhone or PanelBooking.ErrNameRequired } r => Results.BadRequest(new { error = r.Error }),
+                var r => Results.Conflict(new { error = r.Error }),
+            }).RequireAuthorization(PanelAuth.Policy(Permissions.PaymentsVerify));
+
         booking.MapPost("/appointments/{id:guid}/state", async (Guid id, StateRequest? body, HttpContext ctx, PanelBooking b, CancellationToken ct) =>
             await b.MarkAsync(ctx.CurrentUser().Id, id, body?.State, ct) switch
             {

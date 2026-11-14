@@ -98,6 +98,46 @@ public sealed class PanelUserStore(HazemDbContext db, TimeProvider clock) : IPan
          WHERE id = {u.Id}
         """, ct);
 
+    public async Task<(bool SourceLocked, bool AccountLocked)> FailedAsync(Guid userId, string source, int perSource, int anywhere, TimeSpan lockFor,
+        DateTimeOffset now, CancellationToken ct)
+    {
+        var json = await db.Database.SqlQuery<string>($"""
+            SELECT hazem.panel_login_failed({userId}, {Source(source)}, {perSource}, {anywhere}, {(int)lockFor.TotalMinutes}, {now.ToUniversalTime()})::text AS "Value"
+            """).SingleAsync(ct);
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        return (doc.RootElement.GetProperty("source_locked").GetBoolean(), doc.RootElement.GetProperty("account_locked").GetBoolean());
+    }
+
+    public async Task<bool> SourceLockedAsync(Guid userId, string source, DateTimeOffset now, CancellationToken ct)
+    {
+        var s = Source(source);
+        var at = now.ToUniversalTime();
+        return await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS (SELECT 1 FROM hazem.panel_login_failures WHERE user_id = {userId} AND source = {s} AND locked_until > {at}) AS "Value"
+            """).SingleAsync(ct);
+    }
+
+    public async Task<bool> SignedInAsync(Guid userId, string stamp, string? newHash, string source, DateTimeOffset now, CancellationToken ct)
+    {
+        var changed = await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE hazem.panel_users SET failed_logins = 0, lockout_end = NULL, last_login_at = {now.ToUniversalTime()},
+                   password_hash = coalesce({newHash}, password_hash)
+             WHERE id = {userId} AND security_stamp = {stamp} AND active
+            """, ct);
+        if (changed > 0)
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM hazem.panel_login_failures WHERE user_id = {userId} AND source = {Source(source)}", ct);
+        }
+
+        return changed > 0;
+    }
+
+    public Task ClearFailuresAsync(Guid userId, CancellationToken ct) =>
+        db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM hazem.panel_login_failures WHERE user_id = {userId}", ct);
+
+    /// <summary>The table keeps 64 characters of a source (an IPv6 address fits).</summary>
+    private static string Source(string source) => string.IsNullOrWhiteSpace(source) ? "unknown" : source.Length > 64 ? source[..64] : source;
+
     public async Task<Guid> EnsureStaffAsync(string name, CancellationToken ct)
     {
         await db.Database.ExecuteSqlInterpolatedAsync(

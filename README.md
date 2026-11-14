@@ -37,7 +37,7 @@ and OpenAI).
 
 | Service | Local URL / port | Purpose | Starts with |
 |---|---|---|---|
-| n8n 2.44.7 | http://127.0.0.1:5678 | WhatsApp layer: Meta in and out (Regular mode, PostgreSQL backend) | core |
+| n8n 2.45.7 | http://127.0.0.1:5678 | WhatsApp layer: Meta in and out (Regular mode, PostgreSQL backend) | core |
 | .NET API (ASP.NET Core 10) | none (`http://api:8080` inside Docker only) | The brain: turns, decisions, the panel API (`/api/panel`) | core |
 | Panel (React, nginx) | http://127.0.0.1:8080 | Staff tasks and accounts (TASK 07a); forwards `/api/panel` only | core |
 | Chatwoot (Community Edition 4.18) | http://127.0.0.1:3000 | The staff's conversations (TASK 07b, T-24); its own database (`chatwoot-db`) and redis; opened from the panel without a second password | core |

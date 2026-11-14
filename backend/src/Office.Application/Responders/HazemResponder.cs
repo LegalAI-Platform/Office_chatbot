@@ -2387,7 +2387,9 @@ public sealed class HazemResponder(
                 return false;
             }
 
-            var meanings = meant.Select(m => m.Trim()).Where(m => m.Length is > 2 and <= 60 && !m.Any(char.IsDigit))
+            // T-07: the AI's words go to the client only as a plain short paraphrase (ReplyGuard.SafeMeaning); otherwise the
+            // question goes on as it would without the clarifying one
+            var meanings = meant.Select(m => m.Trim()).Where(m => m.Length is > 2 and <= 60 && !m.Any(char.IsDigit) && ReplyGuard.SafeMeaning(m))
                 .Distinct().Take(3).ToList();
             if (meanings.Count < 2)
             {

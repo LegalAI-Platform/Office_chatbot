@@ -135,14 +135,21 @@ public sealed class PanelTasks(IPanelTaskStore store, TimeProvider clock)
             return new(PanelOutcome.Forbidden);
         }
 
-        var list = query.Scope switch
+        TaskList? list = query.Scope switch
         {
             TaskScope.Mine => viewer.StaffId is { } me
                 ? await store.ListAsync(query, me, includeUnassigned: false, ct)
                 : new TaskList([], 0, query.Page, query.PageSize),
             TaskScope.Unassigned => await store.ListAsync(query, null, includeUnassigned: true, ct),
-            _ => await store.ListAsync(query, null, includeUnassigned: false, ct),
+            TaskScope.All => await store.ListAsync(query, null, includeUnassigned: false, ct),
+            // never «everything» by default: an unknown scope is refused, whoever asks
+            _ => null,
         };
+        if (list is null)
+        {
+            return new(PanelOutcome.Forbidden);
+        }
+
         return PanelResult<TaskList>.Ok(list);
     }
 

@@ -87,6 +87,33 @@ public sealed class PanelSignupApiTests(TestDatabase db) : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Unauthorized, (await Post(other, "/auth/login", new { username = "boss", password = Password })).StatusCode);
     }
 
+    // 0079 (branch nehad, security scan): five wrong passwords locked the whole account, so anyone knowing «boss» could keep
+    // the manager out. Now they lock their source only; the manager signs in from his own device.
+    [Fact]
+    public async Task Wrong_passwords_lock_their_source_not_the_account()
+    {
+        async Task<HttpClient> From(string ip)
+        {
+            var c = await Anonymous();
+            c.DefaultRequestHeaders.Add("X-Forwarded-For", ip);
+            return c;
+        }
+
+        var attacker = await From("203.0.113.7");
+        for (var i = 0; i < 5; i++)
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, (await Post(attacker, "/auth/login", new { username = "boss", password = $"guess {i}" })).StatusCode);
+        }
+
+        // the attacker's source: even the right password is refused now
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Post(attacker, "/auth/login", new { username = "boss", password = Password })).StatusCode);
+        // the manager, from his own address: in
+        Assert.Equal(HttpStatusCode.OK, (await Post(await From("198.51.100.20"), "/auth/login", new { username = "boss", password = Password })).StatusCode);
+        Assert.Equal(1L, await db.ScalarAsync<long>(
+            "SELECT count(*) FROM hazem.panel_login_failures f JOIN hazem.panel_users u ON u.id = f.user_id WHERE u.username = 'boss' AND f.locked_until IS NOT NULL"));
+        Assert.Equal(0, await db.ScalarAsync<int>("SELECT failed_logins FROM hazem.panel_users WHERE username = 'boss'")); // his sign-in cleared the account's count
+    }
+
     [Fact]
     public async Task Proving_yourself_again_is_limited_per_account()
     {

@@ -11,6 +11,7 @@ import { Icon, type IconName } from "../../shared/ui/Icon";
 import { confirmAction, toast } from "../../shared/ui/feedback";
 import { Button, Chip, Empty, ErrorState, Field, Loading } from "../../shared/ui/ui";
 import { booking, cairoDate, hhmm, monthOf, shiftMonth, type Appointment, type Day, type Done, type Reminder } from "./api";
+import { NewBookingDialog } from "./NewBooking";
 import { Confirm, Dialog, Glow, longDay, monthQuery, Segmented, SELECT, settingsQuery, STATUS, TimeSelect, TitleTile, Told, WEEK } from "./parts";
 
 // the calendar's column heads: one or two letters, so the month fits a narrow column whole
@@ -65,6 +66,8 @@ export function BookingPage() {
   const [view, setView] = useUrlState<View>("show", "day", ["day", "all"]);
   const mayChange = can(me, "schedule.manage");
   const [monthOpen, setMonthOpen] = useState(false);
+  // 0078 (branch nehad): «حجز جديد», on the picked day or at a free time picked on the page
+  const [newAt, setNewAt] = useState<{ day: string; start?: string } | null>(null);
   const pick = (d: string) => { setPicked(d); setView("day"); };
 
   return (
@@ -76,6 +79,11 @@ export function BookingPage() {
           <Status />
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {mayChange ? (
+            <Button variant="primary" className="!min-h-10 !rounded-full !px-4 text-[13.5px]" onClick={() => setNewAt({ day: picked < today ? today : picked })}>
+              <Icon name="user-plus" className="size-4" />حجز جديد
+            </Button>
+          ) : null}
           <Segmented label="العرض" value={view} onChange={setView} options={VIEWS} small />
           {mayChange || can(me, "office.manage") ? (
             <Link to="/appointments/settings" aria-label="إعدادات المواعيد" title="إعدادات المواعيد"
@@ -100,10 +108,11 @@ export function BookingPage() {
             </div>
           </aside>
           <div className="min-w-0 @3xl:col-start-1 @3xl:row-start-1">
-            <DayPanel key={picked} day={picked} today={today} mayChange={mayChange} onPick={pick} />
+            <DayPanel key={picked} day={picked} today={today} mayChange={mayChange} onPick={pick} onNew={(start) => setNewAt({ day: picked, start })} />
           </div>
         </div>
       ) : <Bookings />}
+      {newAt ? <NewBookingDialog day={newAt.day} start={newAt.start} onClose={() => setNewAt(null)} onBooked={pick} /> : null}
     </div>
   );
 }
@@ -197,6 +206,7 @@ function Calendar({ today, picked, onPick }: { today: string; picked: string; on
 // ---------- one day ----------
 
 const DAY_MS = 86_400_000;
+const PAID_WORDS: Record<string, string> = { instapay: "InstaPay", wallet: "المحفظة" };
 /** Still on the office's day: held, or confirmed and not marked. */
 const isLive = (a: Appointment) => a.state === "confirmed" || a.state === "pending_payment";
 const isGone = (a: Appointment) => a.state === "expired" || a.state.startsWith("cancelled");
@@ -206,7 +216,7 @@ const minutesOf = (a: Appointment) => Math.round((new Date(a.end).getTime() - ne
 const lengthWords = (m: number) => (m === 15 ? "ربع ساعة" : m === 30 ? "نصف ساعة" : m === 60 ? "ساعة" : m === 120 ? "ساعتان" : `${m} دقيقة`);
 
 /** The picked day: its name and hours, what needs the office, «تعديل هذا اليوم», and its bookings on a timeline. */
-function DayPanel({ day, today, mayChange, onPick }: { day: string; today: string; mayChange: boolean; onPick: (d: string) => void }) {
+function DayPanel({ day, today, mayChange, onPick, onNew }: { day: string; today: string; mayChange: boolean; onPick: (d: string) => void; onNew: (start?: string) => void }) {
   const { data: me } = useMe();
   const month = useQuery(monthQuery(monthOf(day)));
   const info = month.data?.find((d) => d.day === day);
@@ -281,16 +291,53 @@ function DayPanel({ day, today, mayChange, onPick }: { day: string; today: strin
         </section>
       ) : null}
 
+      {mayChange && !off && day >= today ? <FreeTimes day={day} onNew={onNew} /> : null}
+
       <section aria-label="حجوزات اليوم" className="liquid relative grid min-w-0 gap-2 overflow-hidden rounded-[22px] p-3 sm:p-4">
         {list.isPending ? <Loading /> : list.isError ? <ErrorState message={errorMessage(list.error)} onRetry={() => void list.refetch()} /> : items.length === 0 ? (
           <Empty title={off ? "لا يعمل المكتب في هذا اليوم" : day < today ? "لم تكن هناك حجوزات في هذا اليوم" : "لا توجد حجوزات بعد"} icon="calendar">
-            {off ? "لن يعرض حازم مواعيد في هذا اليوم." : day >= today ? "يحجز حازم للعملاء عبر واتساب، وسيظهر أي حجز جديد هنا تلقائيًا." : null}
+            {off ? "لن يعرض حازم مواعيد في هذا اليوم." : day >= today ? "يحجز حازم للعملاء عبر واتساب، ويظهر أي حجز جديد هنا تلقائيًا. ولحجز موعد لعميل اتصل بالمكتب، اضغط «حجز جديد» أو أحد الأوقات المتاحة." : null}
           </Empty>
         ) : <Timeline items={items} now={now} showNow={day === today} />}
       </section>
 
       {editing && info ? <DayDialog day={info} isToday={day === today} onClose={() => setEditing(false)} onDone={setDone} /> : null}
     </div>
+  );
+}
+
+/**
+ * 0078 (branch nehad): the day's free times for a consultation (the shortest kind) as Hazem would offer them; a click opens
+ * «حجز جديد» at that time. The page answers «can I book him at 5?» without opening anything.
+ */
+function FreeTimes({ day, onNew }: { day: string; onNew: (start?: string) => void }) {
+  const p = useQuery({ queryKey: ["booking", "preview", day, "pv"], queryFn: () => booking.preview(day, "pv") });
+  const slots = p.data?.slots ?? [];
+  const shown = slots.slice(0, 12);
+  if (p.isPending || p.isError) return null;
+  return (
+    <section aria-label="الأوقات المتاحة" className="liquid grid gap-2 rounded-[20px] px-4 py-3">
+      <p className="flex flex-wrap items-center gap-2 text-[13.5px] font-bold">
+        <Icon name="clock" className="size-4 text-gold-ink" />
+        {slots.length === 0 ? "لا توجد أوقات متاحة في هذا اليوم" : `الأوقات المتاحة (${slots.length})`}
+        <span className="font-normal text-ink-soft">اضغط على وقت لحجزه</span>
+      </p>
+      {slots.length > 0 ? (
+        <div className="flex flex-wrap gap-1.5">
+          {shown.map((t) => (
+            <button key={t} type="button" onClick={() => onNew(t)} aria-label={`احجز الساعة ${cairoTime(new Date(t))}`}
+              className="tabular min-h-9 rounded-full border border-gold-line bg-gold-tint/60 px-3 text-[13px] font-semibold text-gold-ink transition hover:bg-gold-tint motion-reduce:transition-none">
+              {cairoTime(new Date(t))}
+            </button>
+          ))}
+          {slots.length > shown.length ? (
+            <button type="button" onClick={() => onNew()} className="min-h-9 rounded-full px-3 text-[13px] font-semibold text-gold-ink underline underline-offset-2">
+              كل الأوقات
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
   );
 }
 
@@ -525,6 +572,7 @@ function BookingCard({ a, now }: { a: Appointment; now: Date }) {
           <span className="flex flex-wrap items-center gap-1.5">
             {happening ? <span className="rounded-full bg-gold px-2.5 py-0.5 text-[12px] font-bold text-white">جارٍ الآن</span>
               : isLive(a) ? <span className="text-[12px] font-semibold text-ink-soft">{fromNow(a, now)}</span> : null}
+            {a.booked_by ? <span className="rounded-full border border-line/70 bg-card/70 px-2.5 py-0.5 text-[12px] font-semibold text-ink-soft" title={`حجزه ${a.booked_by} من اللوحة`}>حجز من المكتب</span> : null}
             {a.state === "confirmed" && a.attending ? <Chip tone="green">أكّد حضوره ✅</Chip> : null}
             <Chip tone={tone}>
               {label(APPOINTMENT_STATES, a.state)}{a.state === "completed" && a.completed_by === "auto" ? " (تلقائي)" : ""}{a.state === "pending_payment" && a.hold_until ? ` حتى ${cairoTime(new Date(a.hold_until))}` : ""}
@@ -534,7 +582,12 @@ function BookingCard({ a, now }: { a: Appointment; now: Date }) {
 
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-ink-soft">
           <span className="inline-flex items-center gap-1"><Icon name="phone" className="size-3.5 shrink-0" /><Phone wa={a.wa_id} /></span>
-          {a.payment && a.state !== "pending_payment" ? <span className="inline-flex items-center gap-1"><Icon name="receipt" className="size-3.5 shrink-0" />الدفع: {label(PAYMENT_STATES, a.payment)}</span> : null}
+          {a.payment && a.state !== "pending_payment" ? (
+            <span className="inline-flex items-center gap-1"><Icon name="receipt" className="size-3.5 shrink-0" />
+              الدفع: {label(PAYMENT_STATES, a.payment)}{a.paid_via ? ` (${PAID_WORDS[a.paid_via]})` : ""}
+            </span>
+          ) : null}
+          {a.booked_by ? <span className="inline-flex items-center gap-1"><Icon name="user-plus" className="size-3.5 shrink-0" />حجزه: {a.booked_by}</span> : null}
           {a.reschedules ? <span className="inline-flex items-center gap-1"><Icon name="refresh" className="size-3.5 shrink-0" />غُيّر الموعد مرة</span> : null}
         </div>
         {a.state === "confirmed" && a.reminders.length > 0 ? <Reminders items={a.reminders} /> : null}

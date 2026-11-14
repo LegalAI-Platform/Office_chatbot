@@ -28,7 +28,7 @@ public static class PanelEndpoints
 
         panel.MapPost("/auth/login", async (LoginRequest? body, HttpContext ctx, PanelAccounts accounts, IDataProtectionProvider dp, TimeProvider clock, CancellationToken ct) =>
         {
-            var r = await accounts.SignInAsync(body?.Username, body?.Password, ct);
+            var r = await accounts.SignInAsync(body?.Username, body?.Password, PanelAuth.SourceOf(ctx), ct);
             if (r.Outcome != PanelOutcome.Ok)
             {
                 // Only the right password learns that a registered account still waits (v1.9).
@@ -62,7 +62,7 @@ public static class PanelEndpoints
                 return Results.Json(new { error = "expired_ticket" }, statusCode: StatusCodes.Status401Unauthorized);
             }
 
-            var r = await twoFactor.SecondStepAsync(userId, stamp, body?.Code, ct);
+            var r = await twoFactor.SecondStepAsync(userId, stamp, body?.Code, PanelAuth.SourceOf(ctx), ct);
             if (r.Outcome != PanelOutcome.Ok)
             {
                 return Results.Json(new { error = PanelSignup.InvalidCode }, statusCode: StatusCodes.Status401Unauthorized);
@@ -231,7 +231,9 @@ public static class PanelEndpoints
         var tasks = work.MapGroup("/tasks");
         tasks.MapGet("", async (string? scope, string? state, int? page, string? q, HttpContext ctx, PanelTasks use, CancellationToken ct) =>
         {
-            if (!Enum.TryParse<TaskScope>(scope ?? "mine", true, out var sc) || !Enum.TryParse<TaskStateFilter>(state ?? "active", true, out var st))
+            // a name only, and one of the enum's own values: «3» or «-1» parse as numbers and once listed every task (branch nehad)
+            if (!Enum.TryParse<TaskScope>(scope ?? "mine", true, out var sc) || !Enum.TryParse<TaskStateFilter>(state ?? "active", true, out var st)
+                || !Enum.IsDefined(sc) || !Enum.IsDefined(st) || (scope ?? "").Any(c => char.IsAsciiDigit(c) || c == ',') || (state ?? "").Any(c => char.IsAsciiDigit(c) || c == ','))
             {
                 return Results.BadRequest(new { error = "invalid_filter" });
             }

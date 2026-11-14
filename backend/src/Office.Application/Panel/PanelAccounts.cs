@@ -82,6 +82,25 @@ public interface IPanelUserStore
 
     Task UpdateAsync(PanelUser user, CancellationToken ct);
 
+    /// <summary>
+    /// 0079 (branch nehad): one wrong password or code, counted atomically for this source and for the account; whether the
+    /// source or the account is now locked.
+    /// </summary>
+    Task<(bool SourceLocked, bool AccountLocked)> FailedAsync(Guid userId, string source, int perSource, int anywhere, TimeSpan lockFor,
+        DateTimeOffset now, CancellationToken ct);
+
+    /// <summary>0079: this source is locked out of this account.</summary>
+    Task<bool> SourceLockedAsync(Guid userId, string source, DateTimeOffset now, CancellationToken ct);
+
+    /// <summary>
+    /// 0079: the sign-in's own columns only (counters, last sign-in, a rehashed password), and only if the account is still
+    /// the one that was checked (same security stamp, still active): false when it changed meanwhile.
+    /// </summary>
+    Task<bool> SignedInAsync(Guid userId, string stamp, string? newHash, string source, DateTimeOffset now, CancellationToken ct);
+
+    /// <summary>0079: a new password: every lock on the account goes.</summary>
+    Task ClearFailuresAsync(Guid userId, CancellationToken ct);
+
     Task<int> ActiveManagersAsync(CancellationToken ct);
 
     /// <summary>The hazem.staff row with this name (the name used in the office lists), created if missing.</summary>
@@ -125,7 +144,14 @@ public sealed partial class PanelAccounts(IPanelUserStore store, IPanelSecrets s
 {
     public const int MinPasswordLength = 12;
     public const int MaxPasswordLength = 128;
+    /// <summary>0079: wrong tries from one source before it is locked out of the account.</summary>
     public const int MaxFailedLogins = 5;
+
+    /// <summary>0079: wrong tries from anywhere in <see cref="LockoutFor"/> before the account itself is locked.</summary>
+    public const int MaxFailedLoginsAnywhere = 50;
+
+    /// <summary>The source of a sign-in nobody passed (a test, the CLI).</summary>
+    public const string UnknownSource = "unknown";
     public static readonly TimeSpan LockoutFor = TimeSpan.FromMinutes(15);
 
     public const string InvalidCredentials = "invalid_credentials";
@@ -159,7 +185,11 @@ public sealed partial class PanelAccounts(IPanelUserStore store, IPanelSecrets s
     /// <see cref="PendingApproval"/>). With the authenticator on, the right password is half of it:
     /// the caller asks for the code (PanelTwoFactor.SecondStepAsync) before any session exists.
     /// </summary>
-    public async Task<PanelResult<PanelUser>> SignInAsync(string? username, string? password, CancellationToken ct)
+    public async Task<PanelResult<PanelUser>> SignInAsync(string? username, string? password, CancellationToken ct) =>
+        await SignInAsync(username, password, UnknownSource, ct);
+
+    /// <summary>0079: <paramref name="source"/> is the client's address: its wrong tries lock it, not the account.</summary>
+    public async Task<PanelResult<PanelUser>> SignInAsync(string? username, string? password, string source, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
         var user = await store.FindByUsernameAsync(NormalizeUsername(username), ct);
@@ -174,80 +204,85 @@ public sealed partial class PanelAccounts(IPanelUserStore store, IPanelSecrets s
             if (!secrets.Verify(user.PasswordHash, password).Ok)
             {
                 // counted like any account, so a password cannot be guessed while the account waits for approval
-                await CountFailureAsync(user, "login.failed", ct);
+                await CountFailureAsync(user, "login.failed", source, ct);
                 return new(PanelOutcome.Forbidden, Error: InvalidCredentials);
             }
 
             return new(PanelOutcome.Forbidden, user, Error: user.EmailVerifiedAt is null ? EmailNotVerified : PendingApproval);
         }
 
-        if (!user.Active || user.IsLocked(now))
+        var sourceLocked = user.Active && !user.IsLocked(now) && await store.SourceLockedAsync(user.Id, source, now, ct);
+        if (!user.Active || user.IsLocked(now) || sourceLocked)
         {
             secrets.VerifyDummy(password);
             await store.AuditAsync(user.Id, "login.refused", user.Id,
-                new Dictionary<string, string?> { ["reason"] = user.Active ? "locked" : "disabled" }, ct);
+                new Dictionary<string, string?> { ["reason"] = !user.Active ? "disabled" : sourceLocked ? "source_locked" : "locked" }, ct);
             return new(PanelOutcome.Forbidden, Error: InvalidCredentials);
         }
 
         var (ok, rehash) = secrets.Verify(user.PasswordHash, password);
         if (!ok)
         {
-            user.FailedLogins++;
-            var locked = user.FailedLogins >= MaxFailedLogins;
-            if (locked)
-            {
-                user.FailedLogins = 0;
-                user.LockoutEnd = now + LockoutFor;
-            }
-
-            await store.UpdateAsync(user, ct);
-            await store.AuditAsync(user.Id, locked ? "login.locked" : "login.failed", user.Id, Empty, ct);
+            await CountFailureAsync(user, "login.failed", source, ct);
             return new(PanelOutcome.Forbidden, Error: InvalidCredentials);
         }
 
-        if (rehash)
-        {
-            user.PasswordHash = secrets.Hash(password);
-        }
-
+        var newHash = rehash ? secrets.Hash(password) : null;
         if (user.TotpEnabled)
         {
-            // Failed tries keep counting through the second step: the lockout covers both.
-            await store.UpdateAsync(user, ct);
+            // Failed tries keep counting through the second step: the lockout covers both. Nothing of the account is written
+            // yet but a rehashed password (never the whole row: a manager's change meanwhile must stand).
+            if (newHash is not null && await store.SignedInAsync(user.Id, user.SecurityStamp, newHash, source, now, ct) is false)
+            {
+                return new(PanelOutcome.Forbidden, Error: InvalidCredentials);
+            }
+
             await store.AuditAsync(user.Id, "login.password_ok", user.Id, Empty, ct);
             return PanelResult<PanelUser>.Ok(user);
         }
 
-        await CompleteSignInAsync(user, "password", ct);
-        return PanelResult<PanelUser>.Ok(user);
+        return await CompleteSignInAsync(user, "password", source, ct, newHash)
+            ? PanelResult<PanelUser>.Ok(user)
+            : new(PanelOutcome.Forbidden, Error: InvalidCredentials);
     }
 
-    /// <summary>The account is in: lockout cleared, last sign-in noted, written to the audit.</summary>
-    public async Task CompleteSignInAsync(PanelUser user, string method, CancellationToken ct)
+    /// <summary>
+    /// The account is in: lockouts cleared, last sign-in noted, written to the audit. False (and no session) when the account
+    /// changed while signing in (disabled, a new role or password, its sessions ended): the manager's change stands.
+    /// </summary>
+    public async Task<bool> CompleteSignInAsync(PanelUser user, string method, string source, CancellationToken ct, string? newHash = null)
     {
-        user.FailedLogins = 0;
-        user.LockoutEnd = null;
-        user.LastLoginAt = clock.GetUtcNow();
-        await store.UpdateAsync(user, ct);
-        await store.AuditAsync(user.Id, "login", user.Id, new Dictionary<string, string?> { ["method"] = method }, ct);
-    }
-
-    /// <summary>A wrong second-step code counts like a wrong password (five lock the account).</summary>
-    public Task FailedSecondStepAsync(PanelUser user, CancellationToken ct) => CountFailureAsync(user, "login.code_failed", ct);
-
-    /// <summary>One more wrong password or code; the fifth locks the account for <see cref="LockoutFor"/>.</summary>
-    private async Task CountFailureAsync(PanelUser user, string audit, CancellationToken ct)
-    {
-        user.FailedLogins++;
-        var locked = user.FailedLogins >= MaxFailedLogins;
-        if (locked)
+        var now = clock.GetUtcNow();
+        if (!await store.SignedInAsync(user.Id, user.SecurityStamp, newHash, source, now, ct))
         {
-            user.FailedLogins = 0;
-            user.LockoutEnd = clock.GetUtcNow() + LockoutFor;
+            await store.AuditAsync(user.Id, "login.refused", user.Id, new Dictionary<string, string?> { ["reason"] = "changed_meanwhile" }, ct);
+            return false;
         }
 
-        await store.UpdateAsync(user, ct);
-        await store.AuditAsync(user.Id, locked ? "login.locked" : audit, user.Id, Empty, ct);
+        user.FailedLogins = 0;
+        user.LockoutEnd = null;
+        user.LastLoginAt = now;
+        await store.AuditAsync(user.Id, "login", user.Id, new Dictionary<string, string?> { ["method"] = method }, ct);
+        return true;
+    }
+
+    /// <summary>A wrong second-step code counts like a wrong password (five lock the source out).</summary>
+    public Task FailedSecondStepAsync(PanelUser user, string source, CancellationToken ct) => CountFailureAsync(user, "login.code_failed", source, ct);
+
+    /// <summary>0079: this source is locked out of this account (the second step checks it too).</summary>
+    public Task<bool> SourceLockedAsync(Guid userId, string source, CancellationToken ct) => store.SourceLockedAsync(userId, source, clock.GetUtcNow(), ct);
+
+    /// <summary>
+    /// One more wrong password or code, counted atomically: the fifth from one source locks that source for
+    /// <see cref="LockoutFor"/>, the <see cref="MaxFailedLoginsAnywhere"/>th from anywhere the account. A wrong current password
+    /// inside a session (<paramref name="source"/> null: someone already signed in is guessing) locks the account at the fifth.
+    /// </summary>
+    private async Task CountFailureAsync(PanelUser user, string audit, string? source, CancellationToken ct)
+    {
+        var (sourceLocked, accountLocked) = await store.FailedAsync(user.Id, source ?? "session", MaxFailedLogins,
+            source is null ? MaxFailedLogins : MaxFailedLoginsAnywhere, LockoutFor, clock.GetUtcNow(), ct);
+        await store.AuditAsync(user.Id, sourceLocked || accountLocked ? "login.locked" : audit, user.Id,
+            sourceLocked && !accountLocked ? new Dictionary<string, string?> { ["scope"] = "source" } : Empty, ct);
     }
 
     /// <summary>The account behind a session, if the session is still valid (same stamp, still active).</summary>
@@ -272,7 +307,7 @@ public sealed partial class PanelAccounts(IPanelUserStore store, IPanelSecrets s
             await store.AuditAsync(user.Id, "password.change_refused", user.Id, Empty, ct);
             if (!user.IsLocked(clock.GetUtcNow()))
             {
-                await CountFailureAsync(user, "password.change_failed", ct);
+                await CountFailureAsync(user, "password.change_failed", null, ct);
             }
 
             return new(PanelOutcome.Invalid, Error: WrongCurrentPassword);

@@ -11,6 +11,7 @@ using Office.Application.Texts;
 using Office.Application.Turns;
 using Office.Application.UseCases;
 using Office.Domain.Booking;
+using Office.Domain.Common;
 using Office.Domain.Tasks;
 using Office.Infrastructure.Json;
 using Office.Infrastructure.Panel;
@@ -40,7 +41,17 @@ public sealed record AppointmentView(Guid Id, string Service, DateTimeOffset Sta
     string? MatterType, int Reschedules, string Calendar, DateTimeOffset? HoldUntil = null, string? Payment = null,
     bool Attending = false, IReadOnlyList<ReminderView>? Reminders = null, string? CallApp = null,
     // v1.50 (TASK 19): who marked it «خلص» (staff / auto), and whether an automatic mark may still become «ماحضرش»
-    string? CompletedBy = null, bool Correctable = false);
+    string? CompletedBy = null, bool Correctable = false,
+    // 0078 (branch nehad): the panel account that booked it (null: Hazem on WhatsApp), and how the office recorded its money
+    string? BookedBy = null, string? PaidVia = null);
+
+/// <summary>
+/// 0078 (branch nehad): «حجز جديد» from the panel. <paramref name="Paid"/>: instapay or wallet (B-05: paid in advance by
+/// transfer only, never cash; the person who books saw the transfer). <paramref name="Tell"/>: the client gets the approved
+/// confirmation text on WhatsApp, when WhatsApp allows it (he wrote within the last 24 hours).
+/// </summary>
+public sealed record NewAppointmentRequest(string? Phone, string? Name, string? Service, DateTimeOffset? Start, string? CallApp,
+    string? Matter, string? Paid, bool Tell = true);
 
 /// <summary>TASK 12 (B-18): one reminder of the appointment's current time, as «المواعيد» shows it.</summary>
 public sealed record ReminderView(string Kind, string State, DateTimeOffset? DueAt, DateTimeOffset? SentAt, string? Channel, string? SkipReason,
@@ -436,7 +447,9 @@ public sealed class PanelBooking(
                           select new AppointmentView(a.Id, a.Service, a.StartsAt, a.EndsAt, a.State, p.OfficeName, p.WaId, a.MatterType, a.Reschedules,
                               a.CalendarState, a.HoldUntil, pay == null ? null : pay.State, a.AttendanceFor == a.StartsAt, null, a.CallApp,
                               a.CompletedBy, a.State == AppointmentInfo.Completed && a.CompletedBy == "auto"
-                                             && !db.ServiceRatings.Any(r => r.AppointmentId == a.Id && (r.State == "sending" || r.State == "sent")))).Take(500).ToListAsync(ct);
+                                             && !db.ServiceRatings.Any(r => r.AppointmentId == a.Id && (r.State == "sending" || r.State == "sent")),
+                              db.PanelUsers.Where(u => u.Id == a.BookedBy).Select(u => u.DisplayName).FirstOrDefault(),
+                              pay == null ? null : pay.PaidVia)).Take(500).ToListAsync(ct);
 
         // TASK 12: the reminders of each appointment's current time (a moved appointment's old ones are cancelled).
         var ids = list.Select(a => a.Id).ToList();
@@ -513,6 +526,100 @@ public sealed class PanelBooking(
         }
 
         return ChangeResult.Done(await CancelForOfficeAsync(by, a, ct));
+    }
+
+    // ---------- «حجز جديد» from the panel (0078, branch nehad) ----------
+
+    public const string ErrInvalidPhone = "invalid_phone";
+    public const string ErrNameRequired = "name_required";
+    public const string ErrNotFree = "not_free";
+    public const string ErrTaken = "taken";
+    public const string ErrAlreadyBooked = "already_booked";
+
+    private static readonly string[] PanelServices = [BookingService.PhoneVideo.Code, BookingService.Office.Code];
+    // B-05 (DECISIONS v1.4): «InstaPay أو محفظة كاش بس، مفيش كاش»
+    private static readonly string[] PaidWays = ["instapay", "wallet"];
+    private static readonly string[] CallApps = [CallApp.WhatsApp, CallApp.FaceTime, CallApp.Meet, CallApp.Phone];
+
+    /// <summary>
+    /// The office books for a client who called or came in: a phone or video consultation, or a meeting at the office, at one
+    /// of the free times Hazem would offer that day (the panel's hours, the lawyer's calendar, the other bookings and the
+    /// buffer), the same lock as Hazem's bookings. A number the system has not seen yet becomes a client with the name given.
+    /// </summary>
+    public async Task<(string? Error, Guid? Id, bool Told)> AddAppointmentAsync(Guid by, NewAppointmentRequest? body, CancellationToken ct)
+    {
+        if (body is null || body.Start is not { } start || body.Service is not { } code || !PanelServices.Contains(code)
+            || body.Paid is not { } paid || !PaidWays.Contains(paid)
+            || (code == BookingService.PhoneVideo.Code && body.CallApp is { } app && !CallApps.Contains(app))
+            || body.Matter is { Length: > 40 })
+        {
+            return (ErrInvalid, null, false);
+        }
+
+        if (!PhoneNumbers.TryToWaId(body.Phone, out var waId))
+        {
+            return (ErrInvalidPhone, null, false);
+        }
+
+        var given = PersonName.TryParse(body.Name, out var name, minWords: 1) ? name : null;
+        var person = await db.Persons.AsNoTracking().Where(p => p.WaId == waId).Select(p => new { p.Id, p.NameRaw }).FirstOrDefaultAsync(ct);
+        if (person is null && given is null)
+        {
+            return (ErrNameRequired, null, false);
+        }
+
+        // the time must be one Hazem would offer that day (the same rules, the calendar included)
+        var day = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(start, Zone).DateTime);
+        var free = await PreviewAsync(day, code, ct);
+        if (!free.Slots.Any(s => s == start))
+        {
+            return (ErrNotFree, null, false);
+        }
+
+        var settings = await settingsReader.GetAsync(ct);
+        var b = BookingSettings.From(settings);
+        var service = b.Fit(BookingService.ByCode(code)!);
+        var id = Guid.NewGuid();
+        // WhatsApp lets the office write freely only within 24 hours of the client's last message (P5); outside it the
+        // confirmation would fail and only open a task, so the person is told instead and calls him
+        var since = clock.GetUtcNow().AddHours(-24);
+        var tell = body.Tell && await db.Turns.AsNoTracking().AnyAsync(t => t.WaId == waId && t.CreatedAt > since, ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (person is null)
+        {
+            // the same number may arrive at the same moment (another booking, his own message): one client, never a 500
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO hazem.persons (id, wa_id, name_raw, name_normalized, full_name_provided, source, first_seen_at)
+                VALUES ({Guid.NewGuid()}, {waId}, {given!.Raw}, {given.Normalized}, {given.IsFull}, 'direct', now())
+                ON CONFLICT (wa_id) DO NOTHING
+                """, ct);
+        }
+
+        var personId = await db.Persons.Where(p => p.WaId == waId).Select(p => p.Id).SingleAsync(ct);
+        if (person is not null && string.IsNullOrWhiteSpace(person.NameRaw) && given is not null)
+        {
+            // a client known by his number only (his WhatsApp name): the office now knows his name
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE hazem.persons SET name_raw = {given.Raw}, name_normalized = {given.Normalized}, full_name_provided = {given.IsFull} WHERE id = {personId}", ct);
+        }
+
+        var callApp = code == BookingService.PhoneVideo.Code ? body.CallApp ?? CallApp.WhatsApp : null;
+        var json = await db.Database.SqlQuery<string>($"""
+            SELECT hazem.book_by_office({id}, {personId}, {code}, {start.ToUniversalTime()}, {start.AddMinutes(service.Minutes).ToUniversalTime()},
+                                        {service.Amount}, {b.Rules.BufferMinutes}, {body.Matter}, {callApp}, {by}, {paid}, {tell})::text AS "Value"
+            """).SingleAsync(ct);
+        using var doc = JsonDocument.Parse(json);
+        var status = doc.RootElement.GetProperty("status").GetString();
+        if (status != "booked")
+        {
+            await tx.RollbackAsync(ct);
+            return (status switch { "taken" => ErrTaken, "already_booked" => ErrAlreadyBooked, _ => ErrInvalid }, null, false);
+        }
+
+        await PanelAudit.WriteAsync(db, clock, by, "appointment.booked_by_office", "appointment", id,
+            new Dictionary<string, string?> { ["service"] = code, ["paid"] = paid, ["tell"] = tell ? "yes" : body.Tell ? "outside_24h" : "no" }, ct);
+        await tx.CommitAsync(ct);
+        return (null, id, tell);
     }
 
     public async Task<PreviewView> PreviewAsync(DateOnly day, string? serviceCode, CancellationToken ct)

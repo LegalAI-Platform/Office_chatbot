@@ -14,6 +14,8 @@ export interface Appointment {
   call_app: "whatsapp" | "facetime" | "meet" | "phone" | null;
   /** v1.50 (TASK 19): who marked it «خلص», and whether an automatic mark may still become «ماحضرش». */
   completed_by?: "staff" | "auto" | null; correctable?: boolean;
+  /** 0078 (branch nehad): the panel account that booked it (null: Hazem on WhatsApp), and how the office recorded its money. */
+  booked_by?: string | null; paid_via?: PaidVia | null;
 }
 export interface Reminder {
   kind: "day_before" | "two_hours"; state: "scheduled" | "sending" | "sent" | "failed" | "skipped" | "cancelled";
@@ -36,6 +38,13 @@ export interface Office {
 export interface Change { id: number; at: string; what: string; by: string | null; undone: boolean }
 export interface Preview { calendar: "ok" | "unavailable" | "not_configured"; slots: string[] }
 export interface Done { cancelled: number }
+/** B-05: paid in advance by transfer only («مفيش كاش»). */
+export type PaidVia = "instapay" | "wallet";
+/** «حجز جديد»: who, what, when, and how the transfer came (a person saw it). */
+export interface NewBooking {
+  phone: string; name: string; service: "consultation_phone_video" | "consultation_office"; start: string;
+  call_app: "whatsapp" | "facetime" | "meet" | "phone" | null; matter: string | null; paid: PaidVia; tell: boolean;
+}
 
 export const booking = {
   week: () => api<WeekDay[]>("GET", "/booking/week"),
@@ -54,6 +63,8 @@ export const booking = {
   /** TASK 10 (B-17): a written opinion after a consultation that took place: an order waiting for its 2,000. */
   opinion: (id: string, dueOn: string, delivery: "file" | "call") =>
     api<void>("POST", `/booking/appointments/${id}/opinion`, { due_on: dueOn, delivery }),
+  /** 0078 (branch nehad): «حجز جديد» from the panel; told: the confirmation goes on WhatsApp (he wrote within 24 hours). */
+  add: (body: NewBooking) => api<{ id: string; told: boolean }>("POST", "/booking/appointments", body),
   preview: (day: string, service: string) => api<Preview>("GET", `/booking/preview?day=${day}&service=${service}`),
   office: () => api<Office>("GET", "/office"),
   saveOffice: (o: Office) => api<void>("PUT", "/office", o),

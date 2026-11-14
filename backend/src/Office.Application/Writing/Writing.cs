@@ -171,6 +171,24 @@ public static partial class ReplyGuard
     private static readonly string[] Money = ["جنيه", "جنية", "ج.م", "دولار", "ريال", "فلوس", "تحويل", "انستا", "InstaPay", "محفظة", "كاش",
         "حوّل", "حول ", "حولي", "ادفع", "إدفع", "تدفع", "هتدفع"]; // v1.45: the verbs of paying too
 
+    /// <summary>
+    /// Branch nehad (security scan, T-07): a «meaning» the AI read in the client's question goes into the approved
+    /// «حضرتك قصدك …؟» as it is, so the client could steer it. It is asked back as a question, never said as a fact (the
+    /// owner's own example, v1.76: «قصدك إن العقد يبقى قانوني ومضمون، ولا…؟»), so what must never get in is what makes it
+    /// something else: a link or a domain, a number, a foreign script, a long text. Only a short plain paraphrase passes:
+    /// Arabic letters and spaces, ten words at most.
+    /// </summary>
+    public static bool SafeMeaning(string? meaning)
+    {
+        if (string.IsNullOrWhiteSpace(meaning) || meaning.Length > 60 || meaning.Any(char.IsDigit) // ٠١٢ are in the Arabic block too
+            || !ArabicWords().IsMatch(meaning.Trim()) || Link().IsMatch(meaning))
+        {
+            return false;
+        }
+
+        return Space().Split(meaning.Trim()).Length <= 10;
+    }
+
     public static string? Problem(string? reply, WriteRequest request, string? previous)
     {
         if (string.IsNullOrWhiteSpace(reply))
@@ -323,8 +341,13 @@ public static partial class ReplyGuard
     [GeneratedRegex(@"[0-9]+")]
     private static partial Regex Digits();
 
-    [GeneratedRegex(@"https?://|www\.|@|\.com\b", RegexOptions.IgnoreCase)]
+    // branch nehad: a bare domain too («t.me/x», «bit.ly/x»), not only http, www and .com
+    [GeneratedRegex(@"https?://|www\.|@|\.com\b|[A-Za-z0-9-]+\.[A-Za-z]{2,}\b", RegexOptions.IgnoreCase)]
     private static partial Regex Link();
+
+    /// <summary>Arabic letters, their marks and spaces only (the Arabic block holds «،» and «؟» too).</summary>
+    [GeneratedRegex(@"^[\u0600-\u06FF\s]+$")]
+    private static partial Regex ArabicWords();
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex Space();

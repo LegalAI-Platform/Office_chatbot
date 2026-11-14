@@ -180,7 +180,9 @@ public sealed class PanelServices(HazemDbContext db, BookingStore store, IDelive
                 return ErrNotConfigured;
             }
 
-            if (key is null || !key.StartsWith($"{S3Deliverables.Prefix}{id}/", StringComparison.Ordinal) || string.IsNullOrWhiteSpace(filename)
+            // branch nehad (security scan): exactly the key UploadLink made (deliverables/<order>/<32 hex><.ext>), never «../»
+            if (key is null || !System.Text.RegularExpressions.Regex.IsMatch(key, $@"^{S3Deliverables.Prefix}{id}/[0-9a-f]{{32}}(\.[a-z0-9]{{1,8}})?$")
+                || string.IsNullOrWhiteSpace(filename)
                 || filename.Length > 120 || !Types.TryGetValue(Path.GetExtension(filename), out mime)
                 || !string.Equals(Path.GetExtension(filename), Path.GetExtension(key), StringComparison.OrdinalIgnoreCase)) // the type of the file uploaded
             {

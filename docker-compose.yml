@@ -202,7 +202,7 @@ services:
         condition: service_healthy
 
   n8n:
-    image: n8nio/n8n:2.44.7
+    image: n8nio/n8n:2.45.7 # branch nehad (security scan): 12→8 critical, 43→36 high; 2026-10-30, two-week rule
     restart: unless-stopped
     logging: *logging
     security_opt: ["no-new-privileges:true"] # no process inside can gain privileges (setuid binaries)

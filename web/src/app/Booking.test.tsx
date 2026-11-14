@@ -289,3 +289,97 @@ describe("TASK 08 booking", () => {
     expect(within(staffMenu).getByRole("tab", { name: "ساعات العمل" }).getAttribute("aria-selected")).toBe("true");
   });
 });
+
+// 0078 (branch nehad): «حجز جديد» from the panel
+describe("a booking from the panel", () => {
+  const slot = "2026-11-06T15:00:00Z"; // 5:00 م Cairo
+  const slot2 = "2026-11-06T15:30:00Z";
+  const prices = [{ key: "price.phone_video", name: "x", value: 600, default: 500 }, { key: "price.office", name: "x", value: 1000, default: 1000 }];
+
+  it("books a paid consultation at a free time picked on the day, and sends who, what, when and how it was paid", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-05T10:00:00Z"));
+    const calls = serve({
+      "GET /auth/me": { body: staff },
+      "GET /booking/month": { body: month },
+      "GET /booking/appointments": { body: [] },
+      "GET /booking/preview": { body: { calendar: "ok", slots: [slot, slot2] } },
+      "GET /prices": { body: prices },
+      "POST /booking/appointments": { status: 201, body: { id: "new1", told: true } },
+    });
+    renderAt("/appointments?day=2026-11-06");
+    // the day says its free times; one click opens «حجز جديد» at that time
+    const free = await screen.findByRole("region", { name: "الأوقات المتاحة" });
+    fireEvent.click(await within(free).findByRole("button", { name: /احجز الساعة 5:00/ }));
+    const dialog = await screen.findByRole("dialog", { name: /حجز جديد/ });
+    expect(within(dialog).getByRole("radio", { name: /5:00/ }).getAttribute("aria-checked")).toBe("true");
+    expect(await within(dialog).findByText(/المبلغ 600 جنيه/)).toBeTruthy();
+    // B-05 «مفيش كاش»: paid in advance by transfer only, nothing «on arrival»
+    expect(within(dialog).queryByRole("radio", { name: /نقدًا/ })).toBeNull();
+    expect(within(dialog).queryByRole("radio", { name: "سيدفع عند الحضور" })).toBeNull();
+
+    fireEvent.change(within(dialog).getByLabelText(/رقم الهاتف/), { target: { value: "01000000091" } });
+    fireEvent.change(within(dialog).getByLabelText("اسم العميل"), { target: { value: "محمد أحمد" } });
+    fireEvent.change(within(dialog).getByLabelText("طريقة الاتصال"), { target: { value: "facetime" } });
+    fireEvent.click(within(dialog).getByRole("radio", { name: "حوّل عبر InstaPay" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "تأكيد الحجز" }));
+
+    await vi.waitFor(() => expect(calls.find((c) => c.method === "POST" && c.path === "/booking/appointments")?.body).toEqual({
+      phone: "01000000091", name: "محمد أحمد", service: "consultation_phone_video", start: slot, call_app: "facetime", matter: null,
+      paid: "instapay", tell: true,
+    }));
+    expect(await screen.findByText("تم الحجز ✅، وسيصل تأكيد الحجز إلى العميل على واتساب")).toBeTruthy();
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("a meeting by the wallet; a time just taken says so and asks the free times again; outside WhatsApp's 24 hours it says to phone him", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-05T10:00:00Z"));
+    const calls = serve({
+      "GET /auth/me": { body: staff },
+      "GET /booking/month": { body: month },
+      "GET /booking/appointments": { body: [] },
+      "GET /booking/preview": { body: { calendar: "ok", slots: [slot, slot2] } },
+      "GET /prices": { body: prices },
+      "POST /booking/appointments": [{ status: 409, body: { error: "taken" } }, { status: 201, body: { id: "new2", told: false } }],
+    });
+    renderAt("/appointments?day=2026-11-06");
+    fireEvent.click(await screen.findByRole("button", { name: "حجز جديد" }));
+    const dialog = await screen.findByRole("dialog", { name: /حجز جديد/ });
+    fireEvent.click(within(dialog).getByRole("radio", { name: "مقابلة في المكتب" }));
+    expect(within(dialog).queryByLabelText("طريقة الاتصال")).toBeNull(); // a meeting: nobody calls
+    fireEvent.change(within(dialog).getByLabelText(/رقم الهاتف/), { target: { value: "01000000091" } });
+    fireEvent.click(await within(dialog).findByRole("radio", { name: /5:00/ }));
+    fireEvent.click(within(dialog).getByRole("radio", { name: "حوّل عبر المحفظة" }));
+    const previews = () => calls.filter((c) => c.path === "/booking/preview").length;
+    const before = previews();
+    fireEvent.click(within(dialog).getByRole("button", { name: "تأكيد الحجز" }));
+    expect(await within(dialog).findByText("حُجز هذا الوقت للتو. اختر وقتًا آخر.")).toBeTruthy();
+    await vi.waitFor(() => expect(previews()).toBeGreaterThan(before)); // the free times asked again
+    expect((within(dialog).getByRole("button", { name: "تأكيد الحجز" }) as HTMLButtonElement).disabled).toBe(true); // the time unpicked
+
+    fireEvent.click(within(dialog).getByRole("radio", { name: /5:30/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "تأكيد الحجز" }));
+    await vi.waitFor(() => expect(calls.filter((c) => c.method === "POST" && c.path === "/booking/appointments").at(-1)?.body)
+      .toMatchObject({ service: "consultation_office", start: slot2, call_app: null, paid: "wallet", tell: true }));
+    expect(await screen.findByText(/لم يُرسل التأكيد على واتساب لأن العميل لم يراسل المكتب خلال آخر 24 ساعة/)).toBeTruthy();
+  });
+
+  it("a booking made by the office says so on its card, with who booked it and how the transfer came", async () => {
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
+    const later = new Date(Date.now() + 2 * 3_600_000).toISOString();
+    serve({
+      "GET /auth/me": { body: staff },
+      "GET /booking/month": { body: [day(today)] },
+      "GET /booking/appointments": { body: [{ ...appointment, service: "consultation_office", start: later, end: later, payment: "verified",
+        call_app: null, booked_by: "ياسمين", paid_via: "instapay" }] },
+    });
+    renderAt("/appointments");
+    const card = (await within(await screen.findByRole("region", { name: "حجوزات اليوم" })).findByText(/محمد أحمد علي حسن/)).closest("li")!;
+    expect(within(card).getByText("حجز من المكتب")).toBeTruthy();
+    expect(within(card).getByText(/حجزه: ياسمين/)).toBeTruthy();
+    expect(within(card).getByText(/\(InstaPay\)/)).toBeTruthy();
+    expect(within(card).queryByRole("button", { name: /تسجيل الدفع/ })).toBeNull();
+  });
+
+});

@@ -90,6 +90,15 @@ public sealed class BookingNotices(HazemDbContext db, BookingStore store, Bookin
         foreach (var x in payments)
         {
             var (pay, a) = (x.pay, x.a);
+            // «تم تأكيد…» only for a booking still standing: cancelled (or passed) in the meantime, the client has already been
+            // told what happened instead (never «اتلغى» and then «تم تأكيد»)
+            if (pay.NoticeKind == "payment_verified" && (a.State != AppointmentInfo.Confirmed || a.StartsAt <= now))
+            {
+                await db.Database.ExecuteSqlInterpolatedAsync(
+                    $"UPDATE hazem.payments SET client_notice = NULL WHERE id = {pay.Id} AND client_notice = 'pending' AND notice_kind = 'payment_verified'", ct);
+                continue;
+            }
+
             var (key, fill, at) = pay.NoticeKind switch
             {
                 "payment_partial" => (TextKeys.PaymentPartial, new Dictionary<string, string>(When(a, now))
@@ -100,11 +109,13 @@ public sealed class BookingNotices(HazemDbContext db, BookingStore store, Bookin
                 }, pay.ReviewedAt),
                 "payment_not_received" => (TextKeys.PaymentNotReceived, When(a, now), pay.ReviewedAt),
                 "payment_verified" => Confirmation(a, booking.Office, now, pay.ReviewedAt),
-                _ => (TextKeys.RefundCompleted, new Dictionary<string, string>
+                "refund_completed" => (TextKeys.RefundCompleted, new Dictionary<string, string>
                 {
                     ["amount"] = BookingWords.Money(pay.RefundDue ?? 0),
                     ["method"] = pay.RefundMethod ?? "",
                 }, pay.RefundedAt),
+                // the table allows no other kind (payments_notice_kind_check)
+                var other => throw new InvalidOperationException($"payment notice kind {other} has no text"),
             };
             var id = $"payment:{a.Id:N}:{pay.NoticeKind}:{(at ?? now).ToUnixTimeSeconds()}";
             var told = await notices.SendAsync(x.WaId, id, Requester, new ReplyStep(key, null, fill), active, ct);

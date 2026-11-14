@@ -11,3 +11,5 @@ add_header Cross-Origin-Resource-Policy "same-origin" always;
 add_header Cross-Origin-Embedder-Policy "require-corp" always;
 add_header X-Permitted-Cross-Domain-Policies "none" always;
 add_header Origin-Agent-Cluster "?1" always;
+# Branch nehad (security scan): HTTPS only once seen over HTTPS (browsers ignore it on the local http://127.0.0.1).
+add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;

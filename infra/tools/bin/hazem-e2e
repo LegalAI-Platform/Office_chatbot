@@ -11,12 +11,12 @@ B=201000000062   # writes while the API is down
 C=201000000063   # two texts and a photo within 8 s -> one turn
 D=201000000064   # PDF, voice note, too large, wrong sha256, forbidden type
 E=201000000065   # turn left processing while n8n restarts
-F=201000000066   # TASK 04: booking request -> name -> offer; legal question; AI down
+F=201000000066   # TASK 04: booking request -> the offer at once (v1.32); the name on its own; legal question; AI down
 G=201000000067   # TASK 04: a photo without words never reaches the AI
 H=201000000068   # TASK 05a: a listed existing client asks about their case
 I=201000000069   # TASK 05a: a blocked number
 K=201000000070   # TASK 05a: a client who tells the topic first (B-25)
-L=201000000071   # TASK 08: books from the buttons; the panel closes days
+L=201000000071   # TASK 08: books an office meeting from the buttons (the name said first, v1.32); the panel closes days
 M=201000000072   # TASK 10: a document review from the request to the delivered file
 N=201000000073   # TASK 11: an Urfi marriage contract from the questions to the lawyer's approval; TASK 12: its reminders
 P=201000000074   # TASK 06: the office's address from the panel, a price changed in the panel and quoted
@@ -76,13 +76,29 @@ hazem_backup_set() {  # same as backup_set, for hazem.settings (the API's settin
 sent_texts() {  # sent_texts WA_ID: every text n8n sent to that number, in order, joined by " || "
   q "SELECT string_agg(request_payload->'text'->>'body', ' || ' ORDER BY created_at, idempotency_key) FROM app.wa_outbound_messages WHERE wa_id = '$1'"
 }
-WELCOME="أهلًا بحضرتك في مكتب الأستاذ سعد فتحي سعد للمحاماة، معاك حازم. ممكن اسم حضرتك رباعي؟"
-OFFER="الأستاذ يقدر يشوف الموضوع مع حضرتك في استشارة: بالتليفون بـ500 أو في المكتب بـ1,000."
-LEGAL="الأستاذ هو اللي هيجاوب حضرتك على ده في الاستشارة."
-UNCLEAR="معلش مش واضحلي المطلوب. ممكن تكتبلي حضرتك محتاج إيه؟"   # approved by the owner (migration 0007)
-ASK_TOPIC="ولو تحب، قولّي باختصار الموضوع عن إيه عشان الأستاذ يبقى عارفه."   # B-25 (0008)
+sent_sql() {  # sent_sql WA_ID [WAMID]: SQL for every message Hazem sent to that number (to WAMID's turn only, when given), in
+  # order, joined by " || ": a text as it is, buttons or a list as «body|id|id…»
+  local only=""
+  [[ -n "${2:-}" ]] && only="AND idempotency_key LIKE 'hazem:' || $(turn_of "$2") || ':%'"
+  echo "SELECT COALESCE(string_agg(m, ' || ' ORDER BY created_at, idempotency_key), '') FROM (
+          SELECT created_at, idempotency_key, COALESCE(request_payload->'text'->>'body',
+                 (request_payload->'interactive'->'body'->>'text') || COALESCE((SELECT string_agg('|' || COALESCE(b->'reply'->>'id', b->>'id'), '' ORDER BY n)
+                    FROM jsonb_array_elements(COALESCE(request_payload->'interactive'->'action'->'buttons',
+                                                       request_payload->'interactive'->'action'->'sections'->0->'rows')) WITH ORDINALITY AS x(b, n)), ''),
+                 request_payload->>'type') AS m
+            FROM app.wa_outbound_messages WHERE wa_id = '$1' $only) s"
+}
+# The approved texts as the migrations leave them active (DECISIONS v1.107). v1.32 (0034): every «الأستاذ» is «المستشار».
+# v1.32 (B-01.1): the welcome has no name question and comes with two buttons; v1.93 (0071): without «المساعد الرقمي».
+WELCOME="أنا حازم من مكتب المستشار سعد فتحي سعد للمحاماة.
+حضرتك تحب تعرف خدمات المكتب، ولا تحكيلي محتاج إيه وأساعدك؟"   # welcome v2 (0071), with the buttons sv:menu / sv:tell
+SALAM="وعليكم السلام ورحمة الله وبركاته"                                  # greet_salam v1 (0023), B-01.6: the greeting in kind first
+OFFER="المستشار يقدر يشوف الموضوع مع حضرتك في استشارة: بالتليفون بـ500 أو في المكتب بـ1,000."   # consultation_offer v3 (0034)
+LEGAL="المستشار هو اللي هيجاوب حضرتك على ده في الاستشارة."                 # legal_question v2 (0034), B-20
+UNCLEAR="معلش، ممكن توضّحلي أكتر حضرتك محتاج إيه؟ وأنا معاك 🙏"            # unclear (0047, DECISIONS v1.46)
+ASK_TOPIC="ولو تحب، قولّي باختصار الموضوع عن إيه عشان المستشار يبقى عارفه."   # ask_topic v2 (0034), B-25
+GREETING="أهلًا بحضرتك 👋 تحت أمرك، محتاج إيه؟"                          # greeting v1: v1.32, a name told on its own
 EXISTING="رسالة حضرتك وصلت للمكتب، وهتتبلّغ للمسؤول عن موضوعك."         # approved (0007), the neutral B-04 reply
-UNCLEAR="معلش مش واضحلي المطلوب. ممكن تكتبلي حضرتك محتاج إيه؟"   # approved by the owner (0007)
 stub_log() { curl -s "$STUB/_log"; }
 finish() { echo "Result: $passed passed, $failed failed."; [[ $failed -eq 0 ]]; }
 # The panel as the e2e-panel account (made by the driver, TASK 07a), through the web container.
@@ -409,6 +425,17 @@ SQL
     hazem_backup_set ai.stub_enabled true
     hazem_backup_set ai.stub_base_url "$STUB/v1"
     hazem_backup_set booking.enabled false  # TASK 06's checks are the text offer; TASK 08's steps switch it on
+    # The stub is OpenAI's only (Office.TestStub, /v1/chat/completions): T-08 (1.26) asks ai.provider first, and this
+    # system has it on anthropic (DECISIONS v1.107, T-08), so Anthropic was asked first (no key: «no_key», then the stub;
+    # with HAZEM_ANTHROPIC_API_KEY set: the real model). The AI's other uses have no stub at all (the writer v1.41, the
+    # office answer's sentence v1.61) and the
+    # keyword stub answers none of understanding v2's fields (v1.52, v1.84): their switches stay at the migrations'
+    # default (off) for the test. All backed up and restored by cleanup.
+    hazem_backup_set ai.provider openai
+    hazem_backup_set hazem.conversational false
+    hazem_backup_set hazem.info_writer false
+    hazem_backup_set hazem.understanding_v2 false
+    hazem_backup_set hazem.urf_case_said false
     curl -s -X POST "$STUB/_log/reset" >/dev/null && curl -s -X POST "$STUB/_ai/up" >/dev/null || die "meta-stub is not running"
     inject "$F" wamid.E2E-F1 text "$(text "السلام عليكم عايز أحجز استشارة")" 10
     inject "$G" wamid.E2E-G1 image '{"id":"STUB-IMG","mime_type":"image/jpeg"}' 10
@@ -416,12 +443,14 @@ SQL
     ;;
 
   check-hazem-welcome)
-    wait_eq "new number asking to book -> the welcome and the name question (B-01)" \
-      "SELECT COALESCE((SELECT string_agg(request_payload->'text'->>'body', ' || ') FROM app.wa_outbound_messages WHERE wa_id = '$F'), '')" "$WELCOME"
-    wait_eq "the booking request is kept for after the name (B-01.4)" \
-      "SELECT i.state || '/' || COALESCE(i.pending_intent, '') FROM hazem.intakes i JOIN hazem.persons p ON p.id = i.person_id WHERE p.wa_id = '$F'" "awaiting_name/consultation_request"
-    wait_eq "a photo without words from a new number -> the welcome too" \
-      "SELECT COALESCE((SELECT string_agg(request_payload->'text'->>'body', ' || ') FROM app.wa_outbound_messages WHERE wa_id = '$G'), '')" "$WELCOME"
+    # v1.32 (B-01.1, replaces «the welcome and the name question first»): a request said in the first message is answered
+    # at once, after the greeting in kind (B-01.6); the name is asked at the booking (B-02), so nothing waits for it.
+    wait_eq "B-01.1 (v1.32): a new number asking to book is answered at once: the greeting in kind, the offer, the topic question (no welcome, no name question)" \
+      "$(sent_sql "$F")" "$SALAM || $OFFER || $ASK_TOPIC"
+    wait_eq "B-01.1 (v1.32): the request is at offer_sent, nothing kept for after a name" \
+      "SELECT i.state || '/' || COALESCE(i.pending_intent, '') FROM hazem.intakes i JOIN hazem.persons p ON p.id = i.person_id WHERE p.wa_id = '$F'" "offer_sent/"
+    wait_eq "B-01.1 (v1.32): a photo without words from a new number -> the welcome with its two buttons («خدمات المكتب» / «أحكي مشكلتي»)" \
+      "$(sent_sql "$G")" "$WELCOME|sv:menu|sv:tell"
     log="$(stub_log)"
     assert_eq "T-09: the photo turn never reached the AI stub (one classification only, the text)" \
       "$(jq '[.[] | select(.kind == "classification")] | length' <<<"$log")" "1"
@@ -436,12 +465,14 @@ SQL
     ;;
 
   check-hazem-offer)
-    wait_eq "after the name: the consultation offer, without asking again" \
-      "SELECT COALESCE((SELECT string_agg(request_payload->'text'->>'body', ' || ' ORDER BY created_at, idempotency_key) FROM app.wa_outbound_messages WHERE wa_id = '$F'), '')" "$WELCOME || $OFFER || $ASK_TOPIC"
+    # v1.32: the name is no longer asked first; told on its own after an answer it is kept, and answered «تحت أمرك، محتاج إيه؟»
+    # (no second offer, no second topic question).
+    wait_eq "v1.32: the name told on its own after the offer is kept, and answered «تحت أمرك، محتاج إيه؟» (nothing asked again)" \
+      "$(sent_sql "$F" wamid.E2E-F2)" "$GREETING"
     wait_eq "the person has a full name and the request is at offer_sent" \
       "SELECT p.full_name_provided || '/' || i.state || '/' || i.client_type FROM hazem.persons p JOIN hazem.intakes i ON i.person_id = p.id WHERE p.wa_id = '$F'" "true/offer_sent/new_client"
     wait_eq "every reply recorded with its approved text key and version" \
-      "SELECT string_agg(r.text_key || ':' || r.text_version, ',' ORDER BY r.created_at, r.idempotency_key) FROM hazem.turn_replies r JOIN hazem.turns t USING (turn_id) WHERE t.wa_id = '$F'" "welcome_ask_name:1,consultation_offer:2,ask_topic:1"
+      "SELECT string_agg(r.text_key || ':' || r.text_version, ',' ORDER BY r.created_at, r.idempotency_key) FROM hazem.turn_replies r JOIN hazem.turns t USING (turn_id) WHERE t.wa_id = '$F'" "greet_salam:1,consultation_offer:3,ask_topic:2,greeting:1"
     finish
     ;;
 
@@ -472,6 +503,8 @@ SQL
   check-hazem-fallback)
     wait_eq "AI down: the client still gets an answer (the approved «unclear» text)" \
       "SELECT string_agg(request_payload->'text'->>'body', ' || ') FROM app.wa_outbound_messages WHERE wa_id = '$F' AND idempotency_key LIKE 'hazem:' || (SELECT turn_id FROM app.wa_inbound_messages WHERE wamid = 'wamid.E2E-F4') || ':%'" "$UNCLEAR"
+    # «error»: the stub (OpenAI, asked first: hazem-setup) answered 503 twice; Anthropic, asked next (T-08), has no key here,
+    # and the routing keeps the first provider's reason. With HAZEM_ANTHROPIC_API_KEY set it would answer for real.
     wait_eq "AI down: classified as other with the reason" \
       "SELECT intent || '/' || fallback_reason FROM hazem.classifications WHERE turn_id = (SELECT turn_id FROM app.wa_inbound_messages WHERE wamid = 'wamid.E2E-F4')" "other/error"
     curl -s -X POST "$STUB/_ai/up" >/dev/null
@@ -499,8 +532,11 @@ SQL
       "SELECT t.type || '/' || s.name || '/' || (t.due_at > t.created_at) FROM hazem.staff_tasks t JOIN hazem.staff s ON s.id = t.staff_id JOIN hazem.persons p ON p.id = t.person_id WHERE p.wa_id = '$H'" "existing_client_message/e2e-staff/true"
     wait_eq "B-14: the blocked number got nothing and its conversation is muted" \
       "SELECT (SELECT count(*) FROM app.wa_outbound_messages WHERE wa_id = '$I') || '/' || (SELECT c.state FROM hazem.conversations c JOIN hazem.persons p ON p.id = c.person_id WHERE p.wa_id = '$I')" "0/muted"
-    wait_eq "B-25: the topic told in the first message is kept (welcome first, B-01)" \
-      "SELECT i.matter_type || '/' || i.state FROM hazem.intakes i JOIN hazem.persons p ON p.id = i.person_id WHERE p.wa_id = '$K'" "inheritance/awaiting_name"
+    # v1.32 (B-01.1): no welcome first any more: the topic told in the first message is a request, answered at once.
+    wait_eq "B-25: the topic told in the first message is kept, and answered at once (B-01.1, v1.32)" \
+      "SELECT i.matter_type || '/' || i.state FROM hazem.intakes i JOIN hazem.persons p ON p.id = i.person_id WHERE p.wa_id = '$K'" "inheritance/offer_sent"
+    wait_eq "B-25: the topic is known, so the offer comes without the topic question (after the greeting in kind)" \
+      "$(sent_sql "$K" wamid.E2E-K1)" "$SALAM || $OFFER"
     wait_eq "B-13: a client with no referral is direct" \
       "SELECT source FROM hazem.persons WHERE wa_id = '$K'" "direct"
     finish
@@ -512,8 +548,12 @@ SQL
     ;;
 
   check-hazem05-name)
-    wait_eq "B-25: the topic is known, so the offer comes without the topic question" \
-      "SELECT string_agg(request_payload->'text'->>'body', ' || ' ORDER BY idempotency_key) FROM app.wa_outbound_messages WHERE wa_id = '$K' AND idempotency_key LIKE 'hazem:' || (SELECT turn_id FROM app.wa_inbound_messages WHERE wamid = 'wamid.E2E-K2') || ':%'" "$OFFER"
+    # v1.32: the offer came with the first message (check-hazem05); the name told after it is kept, and the topic is still known.
+    wait_eq "B-25: after the name, the topic is not asked (nor the offer pushed again): «تحت أمرك، محتاج إيه؟»" \
+      "$(sent_sql "$K" wamid.E2E-K2)" "$GREETING"
+    wait_eq "B-25: the name is kept with the topic, and the topic question was never sent" \
+      "SELECT p.full_name_provided || '/' || i.matter_type || '/' || (SELECT count(*) FROM app.wa_outbound_messages WHERE wa_id = '$K' AND request_payload->'text'->>'body' = '$ASK_TOPIC')
+         FROM hazem.persons p JOIN hazem.intakes i ON i.person_id = p.id WHERE p.wa_id = '$K'" "true/inheritance/0"
     finish
     ;;
 
@@ -565,25 +605,36 @@ SQL
         WHERE source IN ('proposal TASK 08', 'proposal TASK 09')
           AND key = ANY (string_to_array((SELECT value FROM hazem.settings WHERE key = 'e2e.texts08'), ','));" >/dev/null
     curl -s -X POST "$STUB/_google/reset" >/dev/null || die "meta-stub is not running"
-    inject "$L" wamid.E2E-L1 text "$(text "السلام عليكم")" 10
-    echo "booking on with the calendar stub, a new client writes"
+    # v1.32 (B-01.1, B-02): the name is no longer asked first but at the booking; said on the way it is kept, and the booking
+    # does not ask it. So the new client's first message is his name alone (a message that is no request: the welcome).
+    inject "$L" wamid.E2E-L1 text "$(text "محمد أحمد علي حسن")" 10
+    echo "booking on with the calendar stub, a new client writes his name"
     ;;
 
   check-hazem08-welcome)
-    wait_eq "B-01: the welcome first" \
-      "SELECT COALESCE((SELECT string_agg(request_payload->'text'->>'body', ' || ') FROM app.wa_outbound_messages WHERE wa_id = '$L'), '')" "$WELCOME"
+    wait_eq "B-01.1 (v1.32): a name alone from a new number -> the welcome with its two buttons, no name question" \
+      "$(sent_sql "$L")" "$WELCOME|sv:menu|sv:tell"
+    wait_eq "v1.32: the name said on the way is kept (the booking will not ask it)" \
+      "SELECT p.full_name_provided || '/' || i.state FROM hazem.persons p JOIN hazem.intakes i ON i.person_id = p.id WHERE p.wa_id = '$L'" "true/offer_sent"
     finish
     ;;
 
   hazem08-name)
-    inject "$L" wamid.E2E-L2 text "$(text "محمد أحمد علي حسن")" 10
-    echo "the name from $L"
+    # (The step keeps its name for the driver; the name came with the first message, v1.32.)
+    inject "$L" wamid.E2E-L2 text "$(text "عايز أحجز")" 10
+    echo "$L asks to book, under the welcome's buttons"
     ;;
 
   check-hazem08-offer)
-    wait_eq "B-08: the offer comes with two buttons (phone or video / the office), the words from the API" \
-      "SELECT (request_payload->'interactive'->'body'->>'text') || '|' || (request_payload->'interactive'->'action'->'buttons'->0->'reply'->>'id') || '|' || (request_payload->'interactive'->'action'->'buttons'->1->'reply'->>'id')
-         FROM app.wa_outbound_messages WHERE wa_id = '$L' AND request_payload->>'type' = 'interactive'" "$OFFER|bk:m:pv|bk:m:of"
+    # v1.49 (B-23): the urgent call is a third button, and once a day the offer adds its line by the panel's hours
+    # (consultation_offer_urgent_day / _night): all three wordings start with the consultation offer.
+    wait_eq "B-08: «عايز أحجز» -> the offer with the booking's buttons (phone or video / the office) and the urgent call (v1.49), the words from the API" \
+      "SELECT ((request_payload->'interactive'->'body'->>'text') LIKE '$OFFER%')::text
+              || (SELECT string_agg('|' || (b->'reply'->>'id'), '' ORDER BY n) FROM jsonb_array_elements(request_payload->'interactive'->'action'->'buttons') WITH ORDINALITY AS x(b, n))
+         FROM app.wa_outbound_messages WHERE wa_id = '$L' AND request_payload->>'type' = 'interactive' AND idempotency_key LIKE 'hazem:' || $(turn_of wamid.E2E-L2) || ':%'" \
+      "true|bk:m:pv|bk:m:of|sv:urgent"
+    assert_eq "v1.45: no separate topic question with the booking's buttons" \
+      "$(q "SELECT count(*) FROM app.wa_outbound_messages WHERE wa_id = '$L' AND request_payload->'text'->>'body' = '$ASK_TOPIC'")" "0"
     finish
     ;;
 
@@ -595,8 +646,10 @@ SQL
     ;;
 
   hazem08-mode)
-    inject "$L" wamid.E2E-L3 interactive "$(interactive button_reply bk:m:pv)" 10
-    echo "$L presses «تليفون أو فيديو»"
+    # 1.25 (B-23): «تليفون أو فيديو» now asks first where the lawyer calls (one more press than the driver has steps for);
+    # «مقابلة في المكتب» goes to its free times at once, as the phone did before.
+    inject "$L" wamid.E2E-L3 interactive "$(interactive button_reply bk:m:of)" 10
+    echo "$L presses «مقابلة في المكتب»"
     ;;
 
   check-hazem08-times)
@@ -634,10 +687,11 @@ SQL
     ;;
 
   check-hazem09-paid)
-    wait_eq "B-05 (1.13): the receipt image confirms the booking; the payment is never said to be confirmed" \
+    # booking_paid v2 (0027, v1.25): «… والميعاد محجوز لحضرتك … أول ما المكتب يراجع التحويل، هبعتلك التأكيد.»
+    wait_eq "B-05 (1.13, 1.25): the receipt image confirms the booking; the payment is never said to be confirmed" \
       "SELECT (SELECT a.state || '/' || p.state FROM hazem.appointments a JOIN hazem.payments p ON p.appointment_id = a.id
                 JOIN hazem.persons x ON x.id = a.person_id WHERE x.wa_id = '$L') || '/' ||
-              (SELECT count(*) FROM app.wa_outbound_messages WHERE wa_id = '$L' AND request_payload->'text'->>'body' LIKE '✅ وصلت صورة التحويل%')" \
+              (SELECT count(*) FROM app.wa_outbound_messages WHERE wa_id = '$L' AND request_payload->'text'->>'body' LIKE 'وصلت صورة التحويل ✅، والميعاد محجوز لحضرتك%')" \
       "confirmed/proof_received/1"
     assert_eq "T-09: the receipt turn never reached the AI (no classification)" \
       "$(q "SELECT count(*) FROM hazem.classifications WHERE turn_id = $(turn_of wamid.E2E-L5)")" "0"
@@ -650,7 +704,7 @@ SQL
     assert_eq "the appointment reached the lawyer's calendar (the stub) once" "$got" "1"
     assert_eq "the event holds the service, the name, the number and the kind only, never the client's words" \
       "$(curl -s "$STUB/_google/events" | jq -r --arg wa "+$L" '.[] | select(.summary | contains($wa)) | .summary')" \
-      "استشارة بالتليفون أو الفيديو – محمد أحمد علي حسن – +$L – غير معروف – الدفع: مستني مراجعتك"
+      "مقابلة في المكتب – محمد أحمد علي حسن – +$L – غير معروف – الدفع: مستني مراجعتك"   # an office meeting has no call app (1.25)
     finish
     ;;
 
@@ -665,8 +719,8 @@ SQL
     ;;
 
   check-hazem09-partial)
-    wait_eq "B-05: the worker tells the client the rest (300 of 500, 200 left)" \
-      "SELECT count(*) FROM app.wa_outbound_messages WHERE wa_id = '$L' AND request_payload->'text'->>'body' LIKE '⚠️ وصلنا 300 جنيه من 500 جنيه%باقي المبلغ 200 جنيه%'" "1"
+    wait_eq "B-05: the worker tells the client the rest (300 of the office meeting's 1,000, 700 left)" \
+      "SELECT count(*) FROM app.wa_outbound_messages WHERE wa_id = '$L' AND request_payload->'text'->>'body' LIKE '⚠️ وصلنا 300 جنيه من 1,000 جنيه%باقي المبلغ 700 جنيه%'" "1"
     finish
     ;;
 
@@ -684,7 +738,7 @@ SQL
     wait_eq "B-22: the client is told (another time or a full refund), as a list" \
       "SELECT (request_payload->'interactive'->'body'->>'text') || '|' || (request_payload->'interactive'->'action'->'sections'->0->'rows'->-1->>'id' LIKE 'bk:f:%')
          FROM app.wa_outbound_messages WHERE wa_id = '$L' AND idempotency_key LIKE 'hazem:booking:%:office:%'" \
-      "الأستاذ عنده ظرف في الميعاد ده، تحب ميعاد تاني ولا استرداد كامل؟|true"
+      "المستشار عنده ظرف في الميعاد ده، تحب ميعاد تاني ولا استرداد كامل؟|true"   # booking_cancelled_by_office v2 (0034)
     got=""
     for _ in $(seq 1 45); do  # the booking worker runs every 10 seconds
       got="$(q "SELECT a.state || '/' || a.calendar_state || '/' || (SELECT count(*) FROM jsonb_array_elements('$(curl -s "$STUB/_google/events")'::jsonb) e WHERE e->>'summary' LIKE '%+$L%')
@@ -760,10 +814,14 @@ SQL
     ;;
 
   check-hazem10-order)
-    wait_eq "B-16.1: an order waits for the documents, the client is asked for the contract" \
-      "SELECT (SELECT o.kind || '/' || o.state FROM hazem.service_orders o JOIN hazem.persons p ON p.id = o.person_id WHERE p.wa_id = '$M') || '/' ||
-              (SELECT count(*) FROM app.wa_outbound_messages WHERE wa_id = '$M' AND request_payload->'text'->>'body' LIKE '%ابعتلي صورة العقد هنا%')" \
-      "document_review/collecting/1"
+    # v1.43 (B-16): asking about a written service is no order yet: its text with «✅ ابدأ الطلب» (btn_start_order, 0044) under
+    # it; the order opens with that button, the services list's row, or the papers (B-16.2 below).
+    wait_eq "B-16.1 (v1.43): the client is asked for the contract with «✅ ابدأ الطلب» under it, and no order is open yet" \
+      "SELECT (SELECT count(*) FROM hazem.service_orders o JOIN hazem.persons p ON p.id = o.person_id WHERE p.wa_id = '$M') || '/' ||
+              (SELECT count(*) FROM app.wa_outbound_messages WHERE wa_id = '$M'
+                  AND request_payload->'interactive'->'body'->>'text' LIKE '%ابعتلي صورة العقد هنا%'
+                  AND request_payload->'interactive'->'action'->'buttons'->0->'reply'->>'id' = 'sv:review')" \
+      "0/1"
     finish
     ;;
 
@@ -776,8 +834,8 @@ SQL
     wait_eq "B-16.2: the document is the order's, it waits for the price, the client hears it arrived" \
       "SELECT (SELECT o.state || '/' || (SELECT count(*) FROM hazem.service_files f WHERE f.order_id = o.id)
                  FROM hazem.service_orders o JOIN hazem.persons p ON p.id = o.person_id WHERE p.wa_id = '$M') || '/' ||
-              (SELECT count(*) FROM app.wa_outbound_messages WHERE wa_id = '$M' AND request_payload->'text'->>'body' LIKE 'استلمت ✅. الأستاذ هيراجع%')" \
-      "awaiting_price/1/1"
+              (SELECT count(*) FROM app.wa_outbound_messages WHERE wa_id = '$M' AND request_payload->'text'->>'body' LIKE 'استلمت ✅. المستشار هيراجع%')" \
+      "awaiting_price/1/1"   # service_files_received v2 (0034)
     assert_eq "T-09: the document never reached the AI (no classification)" \
       "$(q "SELECT count(*) FROM hazem.classifications WHERE turn_id = $(turn_of wamid.E2E-M4)")" "0"
     assert_eq "the office has a pricing task" \
@@ -931,8 +989,8 @@ SQL
     wait_eq "the document is the case's, the lawyer gets a review task, the client hears it arrived" \
       "SELECT (SELECT count(*) FROM hazem.urf_files f JOIN hazem.urf_cases c ON c.id = f.case_id JOIN hazem.persons p ON p.id = c.person_id WHERE p.wa_id = '$N')
               || '/' || (SELECT count(*) FROM hazem.staff_tasks t JOIN hazem.persons p ON p.id = t.person_id WHERE p.wa_id = '$N' AND t.type = 'urf_review')
-              || '/' || (SELECT count(*) FROM app.wa_outbound_messages WHERE wa_id = '$N' AND request_payload->'text'->>'body' LIKE 'استلمت ✅. الأستاذ هيراجع الورق%')" \
-      "1/1/1"
+              || '/' || (SELECT count(*) FROM app.wa_outbound_messages WHERE wa_id = '$N' AND request_payload->'text'->>'body' LIKE 'استلمت ✅. المستشار هيراجع الورق%')" \
+      "1/1/1"   # urf_documents_received v2 (0034)
     assert_eq "T-09: the IDs never reached the AI (no classification)" \
       "$(q "SELECT count(*) FROM hazem.classifications WHERE turn_id = $(turn_of wamid.E2E-N11)")" "0"
     finish
@@ -985,10 +1043,11 @@ SQL
     ;;
 
   check-hazem12-sent)
+    # reminder_day_before v2 (0034): «مع المستشار سعد».
     wait_eq "B-18 / M-03: the day-before reminder went out once through n8n, with who comes, the address, the map and two buttons" \
       "SELECT count(*) || '/' || COALESCE(max(jsonb_array_length(request_payload->'interactive'->'action'->'buttons')), 0)
          FROM app.wa_outbound_messages WHERE wa_id = '$N'
-          AND request_payload->'interactive'->'body'->>'text' LIKE 'تذكير بميعاد حضرتك مع الأستاذ سعد بكرة % الساعة 12:00 م. نوع الاستشارة: عقد جواز عرفي (الشهود من المكتب). التفاصيل: لازم يحضر الزوج والزوجة والولي ومعاهم البطايق الأصل، والمكتب في e2e: 12 شارع التجربة، واللوكيشن: https://maps.example/e2e. من فضلك أكّد حضورك بالزرار تحت.'" "1/2"
+          AND request_payload->'interactive'->'body'->>'text' LIKE 'تذكير بميعاد حضرتك مع المستشار سعد بكرة % الساعة 12:00 م. نوع الاستشارة: عقد جواز عرفي (الشهود من المكتب). التفاصيل: لازم يحضر الزوج والزوجة والولي ومعاهم البطايق الأصل، والمكتب في e2e: 12 شارع التجربة، واللوكيشن: https://maps.example/e2e. من فضلك أكّد حضورك بالزرار تحت.'" "1/2"
     wait_eq "the reminder is marked sent by message (the client wrote within 24 hours)" \
       "SELECT r.state || '/' || r.channel FROM hazem.appointment_reminders r JOIN hazem.appointments a ON a.id = r.appointment_id
          JOIN hazem.urf_cases c ON c.appointment_id = a.id JOIN hazem.persons p ON p.id = c.person_id
@@ -1100,24 +1159,32 @@ SQL
       "SELECT count(*) > 0 AND bool_and(status = 'sent' AND wamid LIKE 'waha.true_$Q@c.us_STUB%') FROM app.wa_outbound_messages WHERE wa_id = '$Q'" "t"
     assert_eq "the stub got each one with X-Api-Key, for $Q@c.us only" \
       "$(stub_log | jq -r '[.[] | select(.kind == "waha-send")] | (length > 0) and all(.authorizationPresent and .chatId == "'"$Q"'@c.us")')" "true"
-    finish
-    ;;
-
-  check-hazem02b-offer)
-    wait_eq "the two buttons went as a numbered list in one text, kept for $Q" \
-      "SELECT kind || '/' || jsonb_array_length(choices) FROM app.waha_menus WHERE wa_id = '$Q'" "buttons/2"
-    assert_eq "the offer's text ends with «1) …» and «2) …» (the approved button titles)" \
+    # v1.32 (B-01.1): the first message's buttons are the welcome's (the offer's came after the name before 1.32).
+    wait_eq "the welcome's two buttons went as a numbered list in one text, kept for $Q («1» is «خدمات المكتب»)" \
+      "SELECT kind || '/' || jsonb_array_length(choices) || '/' || (choices->0->>'id') FROM app.waha_menus WHERE wa_id = '$Q'" "buttons/2/sv:menu"
+    assert_eq "the welcome's text ends with «1) …» and «2) …» (the approved button titles)" \
       "$(stub_log | jq -r '[.[] | select(.kind == "waha-send") | .text | test("\n1\\) .+\n2\\) .+$")] | any')" "true"
     finish
     ;;
 
+  check-hazem02b-offer)
+    # v1.32: the name told on its own is answered in text («تحت أمرك، محتاج إيه؟»), no buttons; app.waha_sent (0021): a text of
+    # a later reply ends the numbered list, so a number typed now is words again.
+    wait_eq "after the name, Hazem answers in text and the welcome's numbered list is no longer kept for $Q" \
+      "SELECT (SELECT count(*) FROM app.waha_menus WHERE wa_id = '$Q') || '/' ||
+              (SELECT count(*) FROM app.wa_outbound_messages WHERE wa_id = '$Q' AND status = 'sent' AND request_payload->'text'->>'body' = '$GREETING')" "0/1"
+    finish
+    ;;
+
   check-hazem02b-press)
-    wait_eq "«١» came back as the press of the first button (no AI), and Hazem answered with the times" \
-      "SELECT m.message_type || '/' || (m.raw->'interactive'->'button_reply'->>'id') || '/' ||
+    # With the driver's «السلام عليكم», the name, then «١», no list waits when «١» comes (check-hazem02b-offer): it stays his
+    # words and the AI reads them. «١» as a press needs a list still waiting (the driver would have to send it after Q1).
+    wait_eq "«١» with no numbered list waiting stays a text (never a press of an old list), and the AI reads it" \
+      "SELECT m.message_type || '/' || (m.raw->'text'->>'body') || '/' ||
               (SELECT count(*) FROM hazem.classifications c WHERE c.turn_id = m.turn_id)
-         FROM app.wa_inbound_messages m WHERE m.wamid = 'waha.false_$Q@c.us_E2E-Q3'" "interactive/bk:m:pv/0"
-    wait_eq "the times went as a numbered list too (a list of rows)" \
-      "SELECT kind FROM app.waha_menus WHERE wa_id = '$Q'" "list"
+         FROM app.wa_inbound_messages m WHERE m.wamid = 'waha.false_$Q@c.us_E2E-Q3'" "text/١/1"
+    wait_eq "and still no numbered list is kept for $Q (the answer is a text)" \
+      "SELECT count(*) FROM app.waha_menus WHERE wa_id = '$Q'" "0"
     finish
     ;;
 

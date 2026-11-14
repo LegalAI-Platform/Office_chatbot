@@ -118,6 +118,25 @@ public sealed class PanelToolsApiTests(TestDatabase db) : IAsyncLifetime
         return await scope.ServiceProvider.GetRequiredService<PanelAlerts>().WatchDataAsync(Ct);
     }
 
+    // branch nehad (security scan): «scope=3» (any number) once listed every task in the office to a staff member
+    [Fact]
+    public async Task A_staff_member_never_lists_another_s_tasks_with_an_odd_scope()
+    {
+        var mine = await NewTask("complaint", staff: _staffA);
+        var karims = await NewTask("complaint", staff: _staffB);
+        var yasmin = await SignIn("yasmin");
+        foreach (var odd in new[] { "3", "-1", "99", "2", "mine,all" })
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, (await yasmin.GetAsync($"/api/panel/tasks?scope={odd}&state=active", Ct)).StatusCode);
+        }
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await yasmin.GetAsync("/api/panel/tasks?scope=mine&state=1", Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await yasmin.GetAsync("/api/panel/tasks?scope=all", Ct)).StatusCode);
+        var list = (await yasmin.GetFromJsonAsync<JsonNode>("/api/panel/tasks?scope=mine&state=active", Ct))!["items"]!.AsArray();
+        Assert.Contains(list, t => (Guid)t!["id"]! == mine);
+        Assert.DoesNotContain(list, t => (Guid)t!["id"]! == karims);
+    }
+
     // ---------- alerts ----------
 
     // fix/alert-flood (the owner, v1.108: «التنبيه يروح للي عليه الدور بس» and «الإيميل للعاجل والمتأخر بس، وللمسؤول بس»):

@@ -116,7 +116,12 @@ public sealed class PanelApiTests(TestDatabase db) : IAsyncLifetime
         var locked = await Login(c, "yasmin", Password); // right password, locked account
         Assert.Equal(HttpStatusCode.Unauthorized, locked.StatusCode);
         Assert.Equal(await unknown.Content.ReadAsStringAsync(Ct), await locked.Content.ReadAsStringAsync(Ct));
-        Assert.True(await db.ScalarAsync<bool>("SELECT lockout_end > now() + interval '14 minutes' FROM hazem.panel_users WHERE username = 'yasmin'"));
+        // 0079 (branch nehad): the source that guessed is locked out, not the account
+        Assert.True(await db.ScalarAsync<bool>("""
+            SELECT f.locked_until > now() + interval '14 minutes'
+              FROM hazem.panel_login_failures f JOIN hazem.panel_users u ON u.id = f.user_id WHERE u.username = 'yasmin'
+            """));
+        Assert.Null(await db.ScalarAsync<DateTimeOffset?>("SELECT lockout_end FROM hazem.panel_users WHERE username = 'yasmin'"));
         Assert.Equal(1L, await db.ScalarAsync<long>("SELECT count(*) FROM hazem.panel_audit WHERE action = 'login.locked'"));
     }
 

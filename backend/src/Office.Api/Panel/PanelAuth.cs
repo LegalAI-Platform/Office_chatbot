@@ -147,6 +147,9 @@ public static class PanelAuth
         new Claim(StartedClaim, started.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture)),
     ], Scheme));
 
+    /// <summary>0079: the client's address (after the trusted proxies), what a wrong password locks out of the account.</summary>
+    public static string SourceOf(HttpContext ctx) => ctx.Connection.RemoteIpAddress?.ToString() ?? PanelAccounts.UnknownSource;
+
     public static Task SignInAsync(HttpContext ctx, PanelUser user) =>
         ctx.SignInAsync(Scheme, Principal(user, ctx.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow()),
             new AuthenticationProperties { IsPersistent = false, AllowRefresh = true });
