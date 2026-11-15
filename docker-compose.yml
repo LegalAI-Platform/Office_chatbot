@@ -473,8 +473,12 @@ services:
     restart: unless-stopped
     logging: *logging
     security_opt: ["no-new-privileges:true"] # no process inside can gain privileges (setuid binaries)
-    entrypoint: ["docker/entrypoints/rails.sh"]
+    # v1.117: «حل المحادثة» reads «🤖 رجّع لحازم» (infra/chatwoot/labels.sh), then Chatwoot's own entrypoint
+    entrypoint: ["/bin/sh", "/office/labels.sh"]
     command: ["bundle", "exec", "rails", "s", "-p", "3000", "-b", "0.0.0.0"]
+    volumes:
+      - chatwoot_storage:/app/storage # as x-chatwoot's (a service's own list replaces it)
+      - ./infra/chatwoot/labels.sh:/office/labels.sh:ro
     depends_on:
       chatwoot-init:
         condition: service_completed_successfully

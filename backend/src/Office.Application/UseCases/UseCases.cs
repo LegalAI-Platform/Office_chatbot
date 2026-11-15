@@ -87,6 +87,17 @@ public sealed class StaffEvents(IConversationStore conversations)
         return (Outcome.Done, Domain.Common.StateName.Of(s.Conversation.State), null);
     }
 
+    /// <summary>
+    /// v1.117 (the owner: «لما انا اخش في المحادثة… رسالة كده تقول له معاك… موظف اسمه محمد»): a staff member's reply now is the
+    /// office joining the conversation, not one more message of a talk already going: Hazem had the client, or nobody from the
+    /// office has written for B-12's 12 hours.
+    /// </summary>
+    public async Task<bool> OfficeJoinsAsync(string waId, DateTimeOffset at, CancellationToken ct) =>
+        await conversations.LoadAsync(waId, ct) is not { } s
+        || s.Conversation.State != Domain.Clients.ConversationState.HumanHandoff
+        || s.Conversation.LastStaffMessageAt is not { } last
+        || at - last >= Domain.Clients.Conversation.HandBackAfter;
+
     /// <summary>S-01: only the manager brings a muted conversation back (CLI until the panel).</summary>
     public async Task<(Outcome Outcome, string? Error)> UnmuteAsync(string waId, CancellationToken ct)
     {

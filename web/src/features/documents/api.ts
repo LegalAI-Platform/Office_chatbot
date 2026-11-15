@@ -41,11 +41,13 @@ export type SourceFilter = "all" | DocumentSource;
 
 export const documentsKey = ["documents"] as const;
 
-export function useDocuments(q: string, kind: KindFilter, source: SourceFilter, page: number) {
+/** v1.117: `client`, one client's files (his id in the panel, from Chatwoot's link); the search is aside then. */
+export function useDocuments(q: string, kind: KindFilter, source: SourceFilter, page: number, client: string | null = null) {
   return useQuery({
-    queryKey: [...documentsKey, q, kind, source, page],
+    queryKey: [...documentsKey, q, kind, source, page, client],
     queryFn: () => api<DocumentPage>("POST", "/documents", {
-      q: q || null, kind: kind === "all" ? null : kind, source: source === "all" ? null : source, page,
+      q: client ? null : q || null, kind: kind === "all" ? null : kind, source: source === "all" ? null : source, page,
+      ...(client ? { client } : {}),
     }),
     placeholderData: keepPreviousData,
   });

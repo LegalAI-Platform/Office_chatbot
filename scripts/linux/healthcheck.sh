@@ -17,6 +17,16 @@ for job in preflight storage-init; do
   code="$(docker compose ps -a --format '{{.ExitCode}}' "$job" 2>/dev/null || true)"
   if [[ "$code" == "0" ]]; then echo "PASS  $job completed"; else echo "FAIL  $job exit code '${code:-missing}'"; failed=1; fi
 done
+# v1.117: Chatwoot's «حل المحادثة» reads «🤖 رجّع لحازم» (infra/chatwoot/labels.sh, at its start). A warning only: a newer
+# Chatwoot may hold other words, and its button still hands the client back to Hazem.
+if [[ "$(docker compose ps --format '{{.State}}' chatwoot 2>/dev/null || true)" == "running" ]]; then
+  labels="$(docker compose exec -T chatwoot cat /tmp/office-labels < /dev/null 2>/dev/null | tr -dc '0-9')"
+  if [[ "${labels:-0}" -gt 0 ]]; then
+    echo "PASS  Chatwoot's Resolve reads the new label (infra/chatwoot/labels.sh)"
+  else
+    echo "WARN  Chatwoot's Resolve keeps its own label (infra/chatwoot/labels.sh changed nothing: a newer Chatwoot's words?)"
+  fi
+fi
 # v1.107: once monitoring.sh up started it (its Prometheus container exists), every part of it runs.
 echo "== The monitoring's containers"
 if docker compose --profile monitoring ps -a --quiet prometheus 2>/dev/null | grep -q .; then

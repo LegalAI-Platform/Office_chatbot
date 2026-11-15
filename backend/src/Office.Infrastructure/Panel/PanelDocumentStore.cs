@@ -13,10 +13,11 @@ namespace Office.Infrastructure.Panel;
 public sealed class PanelDocumentStore(HazemDbContext db, TimeProvider clock) : IPanelDocumentStore
 {
     public async Task<DocumentPage> ListAsync(SearchTerm term, string? kind, string? source, bool allClients, Guid? staffId, int page,
-        int pageSize, int perClient, CancellationToken ct)
+        int pageSize, int perClient, CancellationToken ct, Guid? person = null)
     {
-        var anyone = term.IsEmpty;
-        Guid[] persons = anyone ? [] : [.. await PanelSearchStore.PersonIdsAsync(db, term, ct)];
+        var anyone = term.IsEmpty && person is null;
+        // v1.117: one client (Chatwoot's link), still only if this viewer may see his files (the staff condition below)
+        Guid[] persons = person is { } one ? [one] : anyone ? [] : [.. await PanelSearchStore.PersonIdsAsync(db, term, ct)];
         if (!anyone && persons.Length == 0)
         {
             return new([], 0, page, pageSize);

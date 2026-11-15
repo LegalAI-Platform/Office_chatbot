@@ -14,6 +14,13 @@ foreach ($job in 'preflight', 'storage-init') {
     if ($code -eq '0') { Write-Host "PASS  $job completed" }
     else { Write-Host "FAIL  $job exit code '$code'"; $failed = $true }
 }
+# v1.117: Chatwoot's Resolve reads the new label (infra/chatwoot/labels.sh writes how many built files hold it, at its start).
+# A warning only: a newer Chatwoot may hold other words, and its button still hands the client back to Hazem.
+if (((& docker compose ps --format '{{.State}}' chatwoot 2>$null) -join '') -eq 'running') {
+    $labels = ((& docker compose exec -T chatwoot cat /tmp/office-labels 2>$null) -join '') -replace '[^0-9]', ''
+    if ($labels -and [int]$labels -gt 0) { Write-Host "PASS  Chatwoot's Resolve reads the new label (infra/chatwoot/labels.sh)" }
+    else { Write-Host "WARN  Chatwoot's Resolve keeps its own label (infra/chatwoot/labels.sh changed nothing: a newer Chatwoot's words?)" }
+}
 # v1.107: once monitoring.ps1 up started it (its Prometheus container exists), every part of it runs (on Docker Desktop
 # without node-exporter, see monitoring.ps1).
 Write-Host "== The monitoring's containers"

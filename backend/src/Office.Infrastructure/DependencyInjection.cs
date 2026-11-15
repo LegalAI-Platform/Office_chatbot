@@ -131,6 +131,8 @@ public static class DependencyInjection
                 c => c.Timeout = TimeSpan.FromSeconds(20))
             .RemoveAllLoggers(); // request headers carry the tokens
         services.AddScoped<Application.Chatwoot.IChatwootStore, Chatwoot.ChatwootStore>();
+        // v1.117: a picture's line in Chatwoot links to the client's files in the panel («المستندات»)
+        services.AddSingleton(new Application.Chatwoot.PanelLinks(config["Panel:PublicUrl"]));
         services.AddScoped<Application.Chatwoot.ChatwootMirror>();
         services.AddScoped<Application.Chatwoot.ChatwootEvents>();
         services.AddScoped<Application.Chatwoot.ChatwootAccounts>();

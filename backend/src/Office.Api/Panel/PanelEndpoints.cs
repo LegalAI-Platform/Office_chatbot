@@ -288,7 +288,8 @@ public static class PanelEndpoints
         // v1.110 (the owner: «…/documents شوف دي عاوز تعملها»): «المستندات», every file a client sent, by client. The search
         // goes in the body, as the search bar's; a file opens like a task's (never cached, shown only when it is safe), recorded.
         work.MapPost("/documents", async (DocumentsBody? body, HttpContext ctx, PanelDocuments use, CancellationToken ct) =>
-            Results.Ok(await use.ListAsync(ctx.CurrentUser().AsViewer(), new DocumentQuery(body?.Q, body?.Kind, body?.Source, body?.Page ?? 1), ct)))
+            Results.Ok(await use.ListAsync(ctx.CurrentUser().AsViewer(),
+                new DocumentQuery(body?.Q, body?.Kind, body?.Source, body?.Page ?? 1, body?.Client), ct)))
             .RequireAuthorization(PanelAuth.Policy(Permissions.TasksViewOwn));
         work.MapGet("/documents/{source}/{id:guid}/{index:int}", async (string source, Guid id, int index, HttpContext ctx, PanelDocuments use,
             IClientFiles files, CancellationToken ct) =>
@@ -593,8 +594,11 @@ public sealed record StaffDto(Guid Id, string Name);
 /// <summary>v1.110: what the search bar sends (POST /search).</summary>
 public sealed record SearchBody(string? Q);
 
-/// <summary>v1.110: «المستندات»'s page (POST /documents): a search, «image» or «document», where it came from, the page.</summary>
-public sealed record DocumentsBody(string? Q, string? Kind, string? Source, int? Page);
+/// <summary>
+/// v1.110: «المستندات»'s page (POST /documents): a search, «image» or «document», where it came from, the page. v1.117: one client
+/// (his id in the panel, from Chatwoot's link).
+/// </summary>
+public sealed record DocumentsBody(string? Q, string? Kind, string? Source, int? Page, Guid? Client = null);
 
 /// <summary>
 /// v1.111: a receipt's alert has no task: <c>receipt_for</c> (an appointment's service or a written service's kind) and

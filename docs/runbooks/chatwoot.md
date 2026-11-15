@@ -8,10 +8,10 @@ WhatsApp or Meta: every reply goes Chatwoot → api → n8n → Meta, with every
 
 | What | Where it goes |
 |---|---|
-| A client's message and Hazem's replies | copied into Chatwoot by the api every few seconds (`hazem.chatwoot_turns`); one conversation per client. A file shows only its kind («📷 صورة — بتتفتح من لوحة المكتب») and its caption; a voice note shows its transcript |
-| A staff member's reply | Chatwoot's webhook (signed) → api → n8n → WhatsApp, once (`hazem.chatwoot_replies`). Hazem then stays quiet with that client (B-12) |
+| A client's message and Hazem's replies | copied into Chatwoot by the api every few seconds (`hazem.chatwoot_turns`); one conversation per client. A picture or a paper shows only its kind and its caption, and (1.117) a link under it to that client's files in the panel's «المستندات» (`Panel:PublicUrl`, https only). A voice note shows its transcript, or «— ما اتفرّغتش» when it could not be written out. (1.117) A sticker shows as it is (the media bucket only) |
+| A staff member's reply | Chatwoot's webhook (signed) → api → n8n → WhatsApp, once (`hazem.chatwoot_replies`). Hazem then stays quiet with that client (B-12). (1.117) The reply that brings the office in (Hazem had the client, or no staff message for 12 hours) is preceded by «معاك [الاسم] من مكتب…» (`staff_joined`), the first name of the panel account linked to that Chatwoot user; none without one |
 | A reply n8n refuses (outside the 24 hours, not a test number…) | a private note in the conversation, in Arabic |
-| **Resolve** in Chatwoot | the client goes back to Hazem (the owner's choice), with a private note |
+| **Resolve** in Chatwoot, labelled «🤖 رجّع لحازم» since 1.117 (`infra/chatwoot/labels.sh` changes Chatwoot's Arabic words at its start; each staff member reloads once, Ctrl+Shift+R; the healthcheck warns if a newer Chatwoot keeps its own words) | the client goes back to Hazem (the owner's choice), hears «معاك حازم تاني…» (`hazem_back`, 1.117; outside the 24 hours a note says it could not go), with a private note |
 | **(1.113)** The macro «🤖 رجّع لحازم» (the conversation's side panel → Macros → ▶) | the same as Resolve: its only action is `resolve_conversation`. The owner asked for a named button on 2026-11-14 («اعمله»). It is global, made by «حازم (النظام)» (the account's only administrator), and every agent may run it. It lives in Chatwoot's database, so a new install makes it again: Settings → Macros → one action «Resolve conversation», visible to everyone |
 | Assigning a conversation to someone | changes nothing for Hazem: he stays quiet only after a staff member writes to the client |
 | A file or photo sent from Chatwoot | not sent (text only); a private note says so |

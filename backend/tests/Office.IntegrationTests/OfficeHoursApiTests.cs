@@ -34,11 +34,12 @@ public sealed class OfficeHoursApiTests(TestDatabase db) : IAsyncLifetime
 
     public async ValueTask DisposeAsync() => await db.SetAsync("hazem.recipients", "");
 
-    // Instants in UTC; Cairo is +03:00 on these dates (summer time ends on 2026-10-29). The day he hears, or none.
+    // Instants in UTC; Cairo is +03:00 on these dates (summer time ends on 2026-10-29). The day he hears, or none; «last»: the
+    // office's last hour (v1.117, 0088), where he hears it may still answer today.
     [Theory]
     [InlineData("2026-10-22T22:30:00Z", "2026-10-23T07:00:00Z", "النهارده")] // 01:30 Cairo → today 10:00
     [InlineData("2026-10-22T20:30:00Z", "2026-10-23T07:00:00Z", "بكرة")] // 23:30 Cairo → tomorrow 10:00
-    [InlineData("2026-10-22T16:30:00Z", "2026-10-23T07:00:00Z", "بكرة")] // v1.115: 19:30 Cairo, the office's last hour → tomorrow 10:00
+    [InlineData("2026-10-22T16:30:00Z", "2026-10-23T07:00:00Z", "last")] // 19:30 Cairo, the office's last hour → tomorrow 10:00
     [InlineData("2026-10-23T06:59:00Z", "2026-10-23T07:00:00Z", "النهارده")] // 09:59 Cairo → today 10:00
     [InlineData("2026-10-23T09:00:00Z", "2026-10-23T10:00:00Z", null)] // 12:00 Cairo → within an hour, nothing added
     public async Task A_task_opened_at_any_hour_is_saved_with_its_B06_due_time_and_outside_the_hours_he_hears_when(
@@ -59,7 +60,11 @@ public sealed class OfficeHoursApiTests(TestDatabase db) : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, r.StatusCode);
         Assert.Equal(due, await db.ScalarAsync<string>(Utc("due_at", "hazem.staff_tasks")));
         List<string?> said = ["رسالة حضرتك وصلت للمكتب، وهتتبلّغ للمسؤول عن موضوعك."];
-        if (day is not null)
+        if (day == "last")
+        {
+            said.Add("المكتب بيرد لحد 8 بالليل، ولو محدش لحق يرد النهارده، حد من المكتب هيرد على حضرتك هنا بكرة من الساعة 10 الصبح 🙏");
+        }
+        else if (day is not null)
         {
             said.Add($"المكتب بيرد من 10 الصبح لـ 8 بالليل، فحد من المكتب هيرد على حضرتك هنا {day} من الساعة 10 الصبح 🙏");
         }
