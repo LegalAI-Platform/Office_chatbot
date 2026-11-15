@@ -11,6 +11,9 @@ import { Icon, type IconName } from "../../shared/ui/Icon";
 import { Avatar, Button, ErrorState, Field, Loading } from "../../shared/ui/ui";
 
 const KINDS: ListKind[] = ["existing_client", "lawyer_direct", "blocked"];
+
+/** v1.118: a number as it is; a client whose WhatsApp hides his number (a username's key) as that, never its code. */
+export const keyShown = (waId: string) => (/^\d+$/.test(waId) ? `+${waId}` : "بلا رقم (اسم مستخدم)");
 // each list's icon and the colour of the line at its rows' start
 const KIND_LOOK: Record<ListKind, { icon: IconName; bar: string }> = {
   existing_client: { icon: "clients", bar: "bg-green" },
@@ -106,7 +109,7 @@ export function ListsPage() {
                     <Avatar name={e.name ?? "؟"} className="size-9 shrink-0 text-[11px]" />
                     <span className="grid min-w-0">
                       <span className="font-semibold">{e.name ?? "بلا اسم"}</span>
-                      <span className="tabular text-xs text-ink-soft" dir="ltr" style={{ textAlign: "right" }}>+{e.wa_id}</span>
+                      <span className="tabular text-xs text-ink-soft" dir="ltr" style={{ textAlign: "right" }}>{keyShown(e.wa_id)}</span>
                     </span>
                   </span>
                   {e.staff_name ? (
@@ -118,10 +121,10 @@ export function ListsPage() {
                     <span className="tabular">{cairoWhen(e.imported_at)}</span>
                   </span>
                   <Button variant="ghost" className="min-h-9 rounded-full px-3.5" busy={remove.isPending && remove.variables === e.id} onClick={async () => {
-                      if (await confirmAction({ title: `هل تريد إزالة ${e.name ?? `+${e.wa_id}`} من ${label(LIST_KINDS, kind)}؟`, yes: "نعم، أزِله", danger: true }))
+                      if (await confirmAction({ title: `هل تريد إزالة ${e.name ?? keyShown(e.wa_id)} من ${label(LIST_KINDS, kind)}؟`, yes: "نعم، أزِله", danger: true }))
                         remove.mutate(e.id);
                     }}
-                    aria-label={`إزالة ${e.name ?? e.wa_id} من القائمة`}>
+                    aria-label={`إزالة ${e.name ?? keyShown(e.wa_id)} من القائمة`}>
                     <Icon name="x" className="size-4" />إزالة
                   </Button>
                 </li>

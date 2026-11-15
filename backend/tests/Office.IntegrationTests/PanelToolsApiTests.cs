@@ -747,6 +747,23 @@ public sealed class PanelToolsApiTests(TestDatabase db) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task V118_a_task_s_client_goes_on_a_list_by_his_own_key_even_a_username_s()
+    {
+        // v1.118 (0089): a client whose WhatsApp hides his number comes with a key; his task puts him on a list, nobody types it
+        var task = await NewTask(); // the helper's task and client share one id
+        await db.ExecAsync($"UPDATE hazem.persons SET wa_id = 'EG.13131313131313131313', name_raw = 'عميل باسم' WHERE id = '{task}'"); // office_name follows (0038)
+        var lawyer = await SignIn("lawyer");
+
+        Assert.Equal(HttpStatusCode.NoContent, (await lawyer.PostAsJsonAsync("/api/panel/lists", new { kind = "blocked", task_id = task }, Ct)).StatusCode);
+        Assert.Equal("blocked|EG.13131313131313131313|عميل باسم", await db.ScalarAsync<string>(
+            "SELECT list_kind || '|' || wa_id || '|' || coalesce(name, '-') FROM hazem.list_entries WHERE wa_id LIKE 'EG.%'"));
+        Assert.Equal("unknown_client", (string)(await (await lawyer.PostAsJsonAsync("/api/panel/lists",
+            new { kind = "blocked", task_id = Guid.NewGuid() }, Ct)).Content.ReadFromJsonAsync<JsonNode>(Ct))!["error"]!);
+        Assert.Equal(HttpStatusCode.Forbidden, (await (await SignIn("karim")).PostAsJsonAsync("/api/panel/lists",
+            new { kind = "blocked", task_id = task }, Ct)).StatusCode); // staff do not keep the lists
+    }
+
+    [Fact]
     public async Task Only_the_manager_unmutes_a_conversation()
     {
         var person = await NewTask();

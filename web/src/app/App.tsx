@@ -6,6 +6,7 @@ import type { Permission } from "../shared/api/types";
 import { ErrorState, Loading } from "../shared/ui/ui";
 import { LoginPage } from "../features/auth/LoginPage";
 import { HomePage } from "../features/home/HomePage";
+import { LockTime } from "../features/booking/LockTime";
 import { LazyPage } from "./lazyPages";
 import { Layout } from "./Layout";
 import { ComingSoon, SettingsPage } from "./Pages";
@@ -60,7 +61,8 @@ export const routes = [
       {
         element: <Layout />,
         children: [
-          { path: "/", element: <HomePage /> },
+          // v1.118: the home page's «🔒 إغلاق وقت» is the booking's own; the app puts them together (features stay apart)
+          { path: "/", element: <HomePage actions={<LockTime />} /> },
           { path: "/tasks", element: <LazyPage path="/tasks" /> },
           { path: "/tasks/:id", element: <LazyPage path="/tasks/:id" /> },
           { path: "/account", element: <LazyPage path="/account" /> },

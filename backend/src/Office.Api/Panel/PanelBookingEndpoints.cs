@@ -37,6 +37,9 @@ public static class PanelBookingEndpoints
         booking.MapDelete("/exceptions/{id:guid}", async (Guid id, bool? confirm, HttpContext ctx, PanelBooking b, CancellationToken ct) =>
             Answer(await b.RemoveExceptionAsync(ctx.CurrentUser().Id, id, confirm == true, ct)));
 
+        // v1.118: the closed days and hours from today on, for «🔒 إغلاق وقت» on the home page
+        booking.MapGet("/closed", async (PanelBooking b, CancellationToken ct) => Results.Ok(await b.ClosedAheadAsync(ct)));
+
         booking.MapGet("/settings", async (PanelBooking b, CancellationToken ct) => Results.Ok(await b.SettingsAsync(ct)));
 
         booking.MapPut("/settings", async (BookingSettingsView? body, HttpContext ctx, PanelBooking b, CancellationToken ct) =>

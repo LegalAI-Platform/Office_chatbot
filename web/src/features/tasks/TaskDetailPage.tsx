@@ -1,11 +1,14 @@
 import { useId, useState, type ReactNode } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "react-router";
 import { openChatwoot } from "../../shared/api/chatwoot";
-import { errorMessage } from "../../shared/api/client";
-import type { ClientWord, TaskDetail } from "../../shared/api/types";
-import { CLIENT_TYPES, label, matterLabel, MEDIA_TYPES, SOURCES, TASK_STATES, TASK_TYPES } from "../../shared/lib/labels";
+import { api, errorMessage } from "../../shared/api/client";
+import { can, useMe } from "../../shared/api/session";
+import type { ClientWord, ListKind, TaskDetail } from "../../shared/api/types";
+import { CLIENT_TYPES, label, LIST_KINDS, matterLabel, MEDIA_TYPES, SOURCES, TASK_STATES, TASK_TYPES } from "../../shared/lib/labels";
 import { cairoWhen } from "../../shared/lib/time";
 import { phoneOf } from "../../shared/ui/caseCard";
+import { confirmAction } from "../../shared/ui/feedback";
 import { Icon, type IconName } from "../../shared/ui/Icon";
 import { Avatar, Button, Chip, ErrorState, Loading } from "../../shared/ui/ui";
 import { useAssign, useStaff, useTask, useTaskAction, type TaskAction } from "./api";
@@ -97,6 +100,7 @@ function Detail({ task }: { task: TaskDetail }) {
               <Row icon="trend-up" term="المصدر">{label(SOURCES, task.client.source) || "غير معروف"}</Row>
               <Row icon="chat" term="حازم">{hazemState(task.client.conversation_state)}</Row>
             </dl>
+            <AddToList taskId={task.id} />
           </Section>
         </div>
       </div>
@@ -139,6 +143,52 @@ const hazemState = (s?: string) =>
   // v1.110 (the owner: «عاوز جمل معبره بالعربيه الفصحي»)
   s === "human_handoff" ? "متوقف: أحد موظفي المكتب يتولى المحادثة" : s === "muted" ? "مكتوم: لا يردّ على هذا العميل"
     : s === "ignored" ? "محادثة جماعية: لا يردّ عليها" : "يردّ تلقائيًا";
+
+const LIST_CHOICES: ListKind[] = ["existing_client", "lawyer_direct", "blocked"];
+const SELECT = "min-h-10 rounded-[14px] border border-line/70 bg-card/70 px-3 text-[13.5px] text-ink shadow-[inset_0_1px_2px_rgb(0_0_0/0.05)] focus:border-gold";
+
+/**
+ * v1.118 (the owner, of «قوايم البانل بتقبل أرقام بس… اي الحل», on the plan: «1»): this task's client onto one of the office's
+ * lists by his own key, a number or a WhatsApp username's, so a client whose number WhatsApp hides can be blocked or listed
+ * too. Nobody types it: the server takes the task's client. For whoever manages the lists.
+ */
+export function AddToList({ taskId }: { taskId: string }) {
+  const { data: me } = useMe();
+  const qc = useQueryClient();
+  const allowed = can(me, "lists.manage");
+  const [kind, setKind] = useState<ListKind>("existing_client");
+  const [staffName, setStaffName] = useState("");
+  const staff = useStaff(allowed && kind === "existing_client");
+  const add = useMutation({
+    mutationFn: () => api<void>("POST", "/lists", { kind, task_id: taskId, staff_name: kind === "existing_client" && staffName ? staffName : null }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["lists"] }),
+  });
+  if (!allowed) return null;
+
+  const run = async () => {
+    // blocking stops Hazem for this client: asked first
+    if (kind === "blocked" && !(await confirmAction({ title: "هل تريد حظر هذا العميل؟", body: "لن يرد عليه حازم بعد ذلك.", yes: "نعم، احظره", danger: true }))) return;
+    add.mutate();
+  };
+
+  return (
+    <div className="mt-3 grid gap-2 border-t border-line/50 pt-3">
+      <p className="text-[12.5px] font-bold text-ink-soft">إضافة العميل إلى قائمة</p>
+      <select aria-label="القائمة" className={SELECT} value={kind} onChange={(e) => { setKind(e.target.value as ListKind); add.reset(); }}>
+        {LIST_CHOICES.map((k) => <option key={k} value={k}>{label(LIST_KINDS, k)}</option>)}
+      </select>
+      {kind === "existing_client" ? (
+        <select aria-label="الموظف المسؤول" className={SELECT} value={staffName} onChange={(e) => setStaffName(e.target.value)}>
+          <option value="">دون موظف</option>
+          {(staff.data ?? []).map((s) => <option key={s.id} value={s.name}>{s.name}</option>)}
+        </select>
+      ) : null}
+      <Button className="rounded-full" busy={add.isPending} onClick={() => void run()}>أضف</Button>
+      {add.isSuccess ? <p role="status" className="text-[12.5px] text-green-ink">تمت إضافته إلى {label(LIST_KINDS, kind)}.</p> : null}
+      {add.isError ? <p role="alert" className="text-[12.5px] text-bad">{errorMessage(add.error)}</p> : null}
+    </div>
+  );
+}
 
 const MEDIA_ICON: Record<string, IconName> = { image: "camera", video: "video", audio: "phone", document: "document" };
 

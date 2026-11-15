@@ -250,4 +250,51 @@ describe("TASK 07c tools", () => {
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "نعم، أزِله" }));
     await vi.waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.path === "/lists/e1")).toBe(true));
   });
+
+  // v1.118 (the owner, of «قوايم البانل بتقبل أرقام بس… اي الحل»): a client whose WhatsApp hides his number (a username's key)
+  const usernameTask = {
+    id: "t1", type: "human_requested", state: "open", due_at: "2026-11-16T10:00:00Z", created_at: "2026-11-16T09:00:00Z",
+    client: { phone: "EG.13131313131313131313", name: "عميل" }, client_words: [], can: { start: true, done: false, cancel: false, assign: false },
+  };
+
+  it("v1.118: puts a task's client on a list by the task, never a typed key, and asks before blocking him", async () => {
+    const calls = serve({
+      "GET /auth/me": { body: lawyer },
+      "GET /tasks/t1": { body: usernameTask },
+      "GET /staff": { body: [{ id: "s1", name: "أ. محمود" }] },
+      "POST /lists": { status: 204 },
+    });
+    renderAt("/tasks/t1");
+    expect(await screen.findByText("إضافة العميل إلى قائمة")).toBeTruthy();
+    await screen.findByRole("option", { name: "أ. محمود" });
+    fireEvent.change(screen.getByRole("combobox", { name: "الموظف المسؤول" }), { target: { value: "أ. محمود" } });
+    fireEvent.click(screen.getByRole("button", { name: "أضف" }));
+    await vi.waitFor(() => expect(calls.find((c) => c.method === "POST" && c.path === "/lists")?.body)
+      .toEqual({ kind: "existing_client", task_id: "t1", staff_name: "أ. محمود" }));
+    expect((await screen.findByText(/تمت إضافته إلى/)).textContent).toContain("الموكّلون الحاليون");
+
+    fireEvent.change(screen.getByRole("combobox", { name: "القائمة" }), { target: { value: "blocked" } });
+    expect(screen.queryByRole("combobox", { name: "الموظف المسؤول" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "أضف" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "نعم، احظره" }));
+    await vi.waitFor(() => expect(calls.filter((c) => c.method === "POST" && c.path === "/lists").at(-1)?.body)
+      .toEqual({ kind: "blocked", task_id: "t1", staff_name: null }));
+  });
+
+  it("v1.118: shows no list choice to whoever does not manage the lists", async () => {
+    serve({ "GET /auth/me": { body: person({}) }, "GET /tasks/t1": { body: usernameTask } });
+    renderAt("/tasks/t1");
+    expect(await screen.findByText("بلا رقم")).toBeTruthy(); // the client's number row, as before
+    expect(screen.queryByText("إضافة العميل إلى قائمة")).toBeNull();
+  });
+
+  it("v1.118: shows a client with no number on a list as such, never his key", async () => {
+    serve({
+      "GET /auth/me": { body: lawyer },
+      "GET /lists": { body: { total: 1, items: [{ id: "e2", kind: "existing_client", wa_id: "EG.13131313131313131313", name: null, imported_at: "2026-11-16T10:00:00Z" }] } },
+    });
+    renderAt("/lists");
+    expect(await screen.findByRole("button", { name: "إزالة بلا رقم (اسم مستخدم) من القائمة" })).toBeTruthy();
+    expect(screen.queryByText(/EG\.1313/)).toBeNull();
+  });
 });

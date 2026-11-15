@@ -141,6 +141,16 @@ public sealed class PanelBooking(
                select new ExceptionView(e.Id, e.Day, e.Kind, e.StartMinute, e.EndMinute, e.Reason, u == null ? null : u.DisplayName, e.CreatedAt))
             .ToListAsync(ct);
 
+    /// <summary>
+    /// v1.118: «الأوقات المغلقة القادمة» in the home page's «🔒 إغلاق وقت»: every closed day and closed hours from today on. A
+    /// change is never more than two years ahead of the day it is made (AddExceptionAsync), so the next two years hold them all.
+    /// </summary>
+    public async Task<IReadOnlyList<ExceptionView>> ClosedAheadAsync(CancellationToken ct)
+    {
+        var today = BookingDesk.Today(clock.GetUtcNow());
+        return (await ExceptionsAsync(today, today.AddYears(2), ct)).Where(e => e.Kind is "closed_day" or "closed_hours").ToList();
+    }
+
     public async Task<ChangeResult> AddExceptionAsync(Guid by, DateOnly day, string? kind, int? start, int? end, string? reason, bool confirm,
         CancellationToken ct)
     {

@@ -105,10 +105,12 @@ export function SaveBar({ dirty = false, children }: { dirty?: boolean; children
   );
 }
 
-export function TimeSelect({ value, onChange, label: aria, min = 0 }: { value: number; onChange: (m: number) => void; label: string; min?: number }) {
+export function TimeSelect({ value, onChange, label: aria, min = 0, max = 1440 }: {
+  value: number; onChange: (m: number) => void; label: string; min?: number; max?: number;
+}) {
   return (
     <select aria-label={aria} className={`${SELECT} tabular`} value={value} onChange={(e) => onChange(Number(e.target.value))}>
-      {TIMES.filter((t) => t >= min).map((t) => <option key={t} value={t}>{t === 1440 ? "12 ليلًا" : hhmm(t)}</option>)}
+      {TIMES.filter((t) => t >= min && t <= max).map((t) => <option key={t} value={t}>{t === 1440 ? "12 ليلًا" : hhmm(t)}</option>)}
     </select>
   );
 }
@@ -140,8 +142,11 @@ export const Told = ({ n }: { n: number }) => (
 
 const FOCUSABLE = "button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
 
-/** A small window over the page: labelled by its title, closes with Escape or «إغلاق», keeps the focus inside, and gives it back. */
-export function Dialog({ title, onClose, children }: { title: ReactNode; onClose: () => void; children: ReactNode }) {
+/**
+ * A small window over the page: labelled by its title, closes with Escape or «إغلاق», keeps the focus inside, and gives it back.
+ * v1.118: `closeLabel` names the corner's ✕ when the window's own button is «إغلاق» already (closing a time, «🔒 إغلاق وقت»).
+ */
+export function Dialog({ title, onClose, children, closeLabel = "إغلاق" }: { title: ReactNode; onClose: () => void; children: ReactNode; closeLabel?: string }) {
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
@@ -166,7 +171,7 @@ export function Dialog({ title, onClose, children }: { title: ReactNode; onClose
         className="liquid menu-glass soft-scroll relative grid max-h-[calc(100dvh-2rem)] w-full max-w-lg content-start gap-4 overflow-y-auto rounded-[22px] p-4 shadow-2xl sm:p-5">
         <div className="flex items-start gap-3">
           <h2 id={id} className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-[17px] leading-snug font-bold">{title}</h2>
-          <button type="button" aria-label="إغلاق" onClick={onClose}
+          <button type="button" aria-label={closeLabel} onClick={onClose}
             className="grid size-9 shrink-0 place-items-center rounded-full border border-line/60 bg-card/60 text-ink transition hover:border-gold-line hover:bg-gold-tint hover:text-gold-ink motion-reduce:transition-none">
             <Icon name="x" className="size-4" />
           </button>

@@ -93,6 +93,8 @@ const MESSAGES: Record<string, string> = {
   invalid_month: "اختر شهرًا من 2024 حتى الآن.",
   invalid_phone: "الرقم غير صحيح. اكتبه بالشكل 01012345678 أو +201012345678.",
   invalid_kind: "هذا النوع غير موجود.",
+  // v1.118: «إضافة العميل إلى قائمة» from a task whose client is gone (forgotten, for example)
+  unknown_client: "لم نعثر على عميل هذه المهمة.",
   invalid_filter: "هذا الفلتر غير موجود.",
 };
 
