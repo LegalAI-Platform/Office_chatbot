@@ -44,6 +44,19 @@ public static class OfficeHours
     public static DateTimeOffset? NextAnswer(DateTimeOffset now, MinuteRange? hours) =>
         DueAt(now, hours) is var due && due == now.AddHours(1) ? null : due;
 
+    /// <summary>
+    /// v1.117 (the owner, of «المكتب بيرد من 10 الصبح لـ 8 بالليل… بكرة» at 19:10): the office's last hour, open but too late for
+    /// «within an hour». Someone may still answer today, so the client hears that, then tomorrow at the opening.
+    /// </summary>
+    public static bool InLastHour(DateTimeOffset now, MinuteRange? hours) => InLastHour(now, Cairo, hours);
+
+    public static bool InLastHour(DateTimeOffset now, TimeZoneInfo zone, MinuteRange? hours)
+    {
+        var (opens, closes) = hours is { IsValid: true } h ? (h.Start, h.End) : (Default.Start, Default.End);
+        var minute = (int)TimeZoneInfo.ConvertTime(now, zone).TimeOfDay.TotalMinutes;
+        return minute >= Math.Max(opens, closes - 60) && minute < closes;
+    }
+
     private static TimeZoneInfo FindCairo()
     {
         foreach (var id in new[] { "Africa/Cairo", "Egypt Standard Time" })

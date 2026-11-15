@@ -312,6 +312,11 @@ public static class TextKeys
     // v1.116 (the owner, 2026-11-14): a current client reaches the office from the welcome's third button, without the AI.
     public const string BtnExistingClient = "btn_existing_client";         // «📁 أنا موكل حالي»
     public const string ExistingClientFollow = "existing_client_follow";   // «تمام، بلّغت المكتب إن حضرتك عايز تتابع موضوعك…»
+
+    // v1.117 (the owner, 2026-11-15): the office's last hour said as it is, and who is with the client when the office joins or leaves.
+    public const string OfficeAnswersLastHour = "office_answers_last_hour"; // «المكتب بيرد لحد {{closes}}، ولو محدش لحق يرد النهارده… بكرة من الساعة {{opens}} 🙏»
+    public const string StaffJoined = "staff_joined";                       // «معاك {{name}} من مكتب المستشار سعد فتحي سعد للمحاماة 👋»
+    public const string HazemBack = "hazem_back";                           // «معاك حازم تاني من مكتب المستشار سعد فتحي سعد للمحاماة 🙏 …»
     public const string Greeting2 = "greeting_2";                   // more wordings, taken in turn (3.6)
     public const string Greeting3 = "greeting_3";
     public const string TopicReceived2 = "topic_received_2";

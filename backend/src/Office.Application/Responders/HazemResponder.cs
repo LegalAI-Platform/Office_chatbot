@@ -175,15 +175,22 @@ public sealed class HazemResponder(
     private static void OfficeAnswersWhen(Plan plan, IReadOnlyDictionary<string, ApprovedText> texts)
     {
         if (!plan.Steps.Any(s => OfficeAnswersKeys.Contains(s.Key) && texts.TryGetValue(s.Key, out var promise) && promise.Active)
-            || plan.Steps.Any(s => s.Key == TextKeys.OfficeAnswersLater)
+            || plan.Steps.Any(s => s.Key is TextKeys.OfficeAnswersLater or TextKeys.OfficeAnswersLastHour)
             || OfficeHours.NextAnswer(plan.Now, plan.OfficeWindow) is not { } opens
             || !texts.TryGetValue(TextKeys.OfficeAnswersLater, out var t) || !t.Active)
         {
             return;
         }
 
+        // v1.117 (the owner, of the line at 19:10: «المكتب بيرد من 10 الصبح لـ 8 بالليل… بكرة», «ماشي، انا موافق»): in its last
+        // hour the office is still open, so the client hears it may still answer today, then tomorrow at the opening. Off in
+        // «النصوص»: the line of v1.115 as before.
+        var key = OfficeHours.InLastHour(plan.Now, plan.OfficeWindow)
+                  && texts.TryGetValue(TextKeys.OfficeAnswersLastHour, out var last) && last.Active
+            ? TextKeys.OfficeAnswersLastHour
+            : TextKeys.OfficeAnswersLater;
         var hours = plan.OfficeWindow ?? OfficeHours.Default;
-        plan.Say(TextKeys.OfficeAnswersLater, Fill: new Dictionary<string, string>(StringComparer.Ordinal)
+        plan.Say(key, Fill: new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["opens"] = BookingWords.Clock(hours.Start),
             ["closes"] = BookingWords.Clock(hours.End),
@@ -290,7 +297,9 @@ public sealed class HazemResponder(
         RecordSource(state.Person, turn, settings, now);
 
         var plan = new Plan(now);
+        var withStaff = state.Conversation.State == ConversationState.HumanHandoff;
         Check(state.Conversation.ClientWroteAt(now)); // B-12: 12 hours after the staff
+        var backFromStaff = withStaff && state.Conversation.State == ConversationState.BotActive; // v1.117: «معاك حازم تاني…»
         Classification? classification = null;
         IReadOnlyList<string>? lastReplyKeys = null; // v1.66: what Hazem said last turn (with understanding v2 on), for the writer
         string? pastWords = null; // v1.91: his appointment that passed, for the writer (with the switch on)
@@ -708,6 +717,14 @@ public sealed class HazemResponder(
         }
 
         OfficeAnswersWhen(plan, texts); // v1.115: outside the office's hours, when the office answers him
+
+        // v1.117 (the owner: «ولما يرجع لحازم برضو نفس الكلام»): back with Hazem 12 hours after the staff's last message, the client
+        // hears who is with him again, after the greeting in kind and before the answer. Put in once the turn is decided, so no
+        // step of the flow takes it for an answer already given. As approved, word for word; off in «النصوص», nothing.
+        if (backFromStaff)
+        {
+            plan.Steps.Insert(plan.Steps.TakeWhile(s => IsGreeting(s.Key)).Count(), new ReplyStep(TextKeys.HazemBack));
+        }
 
         var composed = ReplyComposer.Compose(turn.TurnId, turn.Messages[^1].Wamid, plan.Steps, texts);
 

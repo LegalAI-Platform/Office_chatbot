@@ -149,6 +149,32 @@ public sealed class ChatwootApi(HttpClient http, IOptions<ChatwootOptions> optio
         }, ct);
     }
 
+    /// <summary>v1.117: a message with one file (multipart, Chatwoot's «attachments[]»): a sticker, shown as it is.</summary>
+    public async Task PostFileAsync(long conversationId, string content, ChatwootPost kind, string fileName, string contentType, Stream file,
+        CancellationToken ct)
+    {
+        var (account, _, _) = await IdsAsync(ct);
+        var path = $"/api/v1/accounts/{account}/conversations/{conversationId}/messages";
+        using var request = new HttpRequestMessage(HttpMethod.Post, O.BaseUrl.TrimEnd('/') + path);
+        request.Headers.Add(TokenHeader, O.BotToken);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        using var form = new MultipartFormDataContent
+        {
+            { new StringContent(content), "content" },
+            { new StringContent(kind == ChatwootPost.Incoming ? "incoming" : "outgoing"), "message_type" },
+            { new StringContent(kind == ChatwootPost.PrivateNote ? "true" : "false"), "private" },
+        };
+        var part = new StreamContent(file);
+        part.Headers.ContentType = new MediaTypeHeaderValue(contentType);
+        form.Add(part, "attachments[]", fileName);
+        request.Content = form;
+        using var response = await http.SendAsync(request, ct);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new ChatwootException($"POST {path} (file) -> {(int)response.StatusCode}");
+        }
+    }
+
     public async Task<long> SystemUserIdAsync(CancellationToken ct) => (await IdsAsync(ct)).User;
 
     public async Task<long> CreateUserAsync(string name, string email, CancellationToken ct)
@@ -269,6 +295,13 @@ public sealed class ChatwootStore(HazemDbContext db, TimeProvider clock) : IChat
     public async Task<ChatwootThread?> FindThreadByConversationAsync(long conversationId, CancellationToken ct) =>
         await db.ChatwootThreads.AsNoTracking().Where(t => t.ConversationId == conversationId)
             .Select(t => new ChatwootThread(t.WaId, t.ContactId, t.SourceId, t.ConversationId)).FirstOrDefaultAsync(ct);
+
+    public async Task<(string DisplayName, string Role)?> StaffAsync(long chatwootUserId, CancellationToken ct) =>
+        await db.PanelUsers.AsNoTracking().Where(u => u.ChatwootUserId == chatwootUserId && u.Active)
+            .Select(u => new { u.DisplayName, u.Role }).FirstOrDefaultAsync(ct) is { } u ? (u.DisplayName, u.Role) : null;
+
+    public async Task<Guid?> PersonIdAsync(string waId, CancellationToken ct) =>
+        await db.Persons.AsNoTracking().Where(p => p.WaId == waId).Select(p => (Guid?)p.Id).FirstOrDefaultAsync(ct);
 
     public Task SaveThreadAsync(ChatwootThread t, CancellationToken ct) => db.Database.ExecuteSqlInterpolatedAsync($"""
         INSERT INTO hazem.chatwoot_threads (wa_id, contact_id, source_id, conversation_id)

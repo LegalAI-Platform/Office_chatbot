@@ -263,8 +263,8 @@ public sealed class Task05aApiTests(TestDatabase db) : IAsyncLifetime
         Assert.Equal("false", await db.ScalarAsync<string>("SELECT value FROM hazem.settings WHERE key = 'handoff.enabled'"));
         // 1.31 (B-26): rating_low promises a call with no time («وحد من المكتب هيتواصل مع حضرتك»), the owner's own words.
         // v1.115: office_answers_later says when the office answers, from its hours in the panel («بكرة من الساعة 10 الصبح»),
-        // the owner's own: «المفروض يقول له بكره… على حسب المواعيد».
+        // the owner's own: «المفروض يقول له بكره… على حسب المواعيد». v1.117: office_answers_last_hour, the same in its last hour.
         Assert.Equal(0L, await db.ScalarAsync<long>(
-            "SELECT count(*) FROM hazem.approved_texts WHERE active AND text ~ '(خلال ساعة|الساعة 10|هيتواصل|هيرد عليك)' AND key NOT IN ('rating_low', 'office_answers_later')"));
+            "SELECT count(*) FROM hazem.approved_texts WHERE active AND text ~ '(خلال ساعة|الساعة 10|هيتواصل|هيرد عليك)' AND key NOT IN ('rating_low', 'office_answers_later', 'office_answers_last_hour')"));
     }
 }

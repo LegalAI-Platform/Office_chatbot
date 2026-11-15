@@ -1,5 +1,6 @@
 using Office.Application.Panel;
 using Office.Application.Ports;
+using Office.Application.Texts;
 using Office.Application.Turns;
 using Office.Application.UseCases;
 
@@ -42,6 +43,10 @@ public interface IChatwootApi
     /// <summary>A message in the conversation: the client's (incoming) or Hazem's (outgoing), or a private note.</summary>
     Task PostAsync(long conversationId, string content, ChatwootPost kind, CancellationToken ct);
 
+    /// <summary>v1.117: a message with a file Chatwoot shows (a sticker). Without the call, the words alone.</summary>
+    Task PostFileAsync(long conversationId, string content, ChatwootPost kind, string fileName, string contentType, Stream file,
+        CancellationToken ct) => PostAsync(conversationId, content, kind, ct);
+
     /// <summary>Who «حازم (النظام)» is: what it wrote comes back by webhook and is not sent again.</summary>
     Task<long> SystemUserIdAsync(CancellationToken ct);
 
@@ -65,6 +70,20 @@ public enum ChatwootPost
     Incoming,
     Outgoing,
     PrivateNote,
+}
+
+/// <summary>One post of a turn: its words, whose they are, and (v1.117) a file shown with it when it can be: a sticker.</summary>
+public sealed record ChatwootItem(string Content, ChatwootPost Kind, ClientFileRef? File = null);
+
+/// <summary>v1.117: where the panel is on the internet (Panel:PublicUrl), for links in Chatwoot to a client's files.</summary>
+public sealed record PanelLinks(string? PublicUrl)
+{
+    /// <summary>
+    /// «المستندات» opened on one client, by his id in the panel (never his number); null when the panel is not on the internet
+    /// (a test machine's 127.0.0.1 would be a dead link).
+    /// </summary>
+    public string? Documents(Guid personId) =>
+        PublicUrl is { } url && url.StartsWith("https://", StringComparison.Ordinal) ? $"{url.TrimEnd('/')}/documents?client={personId}" : null;
 }
 
 public interface IChatwootStore
@@ -96,10 +115,21 @@ public interface IChatwootStore
     Task<bool> ClaimReplyAsync(long messageId, long conversationId, string waId, long? userId, CancellationToken ct);
 
     Task FinishReplyAsync(long messageId, string state, string? error, CancellationToken ct);
+
+    /// <summary>
+    /// v1.117: the panel account behind a Chatwoot user (its display name and role), for «معاك [الاسم]…»; null when there is none
+    /// (Chatwoot's own administrator, or a disabled account).
+    /// </summary>
+    Task<(string DisplayName, string Role)?> StaffAsync(long chatwootUserId, CancellationToken ct) =>
+        Task.FromResult<(string DisplayName, string Role)?>(null);
+
+    /// <summary>v1.117: the client's id in the panel, for the link to his files in «المستندات»; null when unknown.</summary>
+    Task<Guid?> PersonIdAsync(string waId, CancellationToken ct) => Task.FromResult<Guid?>(null);
 }
 
 /// <summary>Copies turns into Chatwoot, in order, a few at a time (the background worker calls it).</summary>
-public sealed class ChatwootMirror(IChatwootApi api, IChatwootStore store, TimeProvider clock)
+public sealed class ChatwootMirror(IChatwootApi api, IChatwootStore store, TimeProvider clock, IClientFiles? files = null,
+    PanelLinks? links = null)
 {
     public const int Batch = 20;
 
@@ -172,10 +202,12 @@ public sealed class ChatwootMirror(IChatwootApi api, IChatwootStore store, TimeP
             try
             {
                 var thread = await ThreadAsync(turn.WaId, turn.ContactName, ct);
+                // v1.117: a picture's or a paper's line links to his own files in «المستندات», by his id in the panel
+                var filesLink = links is not null && await store.PersonIdAsync(turn.WaId, ct) is { } person ? links.Documents(person) : null;
                 // Each message once: a retry starts after the ones Chatwoot already has.
-                foreach (var (content, kind) in Posts(turn).Skip(turn.Posted))
+                foreach (var item in Posts(turn, filesLink).Skip(turn.Posted))
                 {
-                    await api.PostAsync(thread.ConversationId, content, kind, ct);
+                    await PostAsync(thread.ConversationId, item, ct);
                     posted++;
                 }
 
@@ -196,10 +228,48 @@ public sealed class ChatwootMirror(IChatwootApi api, IChatwootStore store, TimeP
         return done;
     }
 
-    /// <summary>What Chatwoot shows for a turn, in order: the client's messages, then Hazem's replies.</summary>
-    public static IEnumerable<(string Content, ChatwootPost Kind)> Posts(PendingTurn turn) =>
-        turn.Messages.Where(m => turn.Early?.Contains(m.Wamid) != true).Select(m => (ChatwootText.Client(m), ChatwootPost.Incoming))
-            .Concat(turn.Actions.Select(ChatwootText.Hazem).OfType<string>().Select(t => (t, ChatwootPost.Outgoing)));
+    /// <summary>
+    /// What Chatwoot shows for a turn, in order: the client's messages, then Hazem's replies. v1.117: a sticker goes with its file
+    /// (the media bucket only, never the sensitive one), so Chatwoot shows it as it is.
+    /// </summary>
+    public static IEnumerable<ChatwootItem> Posts(PendingTurn turn, string? filesLink = null) =>
+        turn.Messages.Where(m => turn.Early?.Contains(m.Wamid) != true)
+            .Select(m => new ChatwootItem(ChatwootText.Client(m, filesLink), ChatwootPost.Incoming, Sticker(m)))
+            .Concat(turn.Actions.Select(ChatwootText.Hazem).OfType<string>().Select(t => new ChatwootItem(t, ChatwootPost.Outgoing)));
+
+    private static ClientFileRef? Sticker(IncomingMessage m) =>
+        m.Type == MessageType.Sticker && m.Media is { Status: MediaStatus.Stored, Bucket: "office-media", Key: { } key } media
+            ? new ClientFileRef("sticker", "office-media", key, media.MimeType ?? "image/webp", "sticker.webp")
+            : null;
+
+    /// <summary>
+    /// One post. v1.117: with its file when it has one and the file can be read and sent; otherwise its words, so a sticker never
+    /// holds the client's later messages back.
+    /// </summary>
+    private async Task PostAsync(long conversationId, ChatwootItem item, CancellationToken ct)
+    {
+        if (item.File is { } file && files is { Configured: true })
+        {
+            try
+            {
+                if (await files.OpenAsync(file, ct) is { } open)
+                {
+                    await using (open.Content)
+                    {
+                        await api.PostFileAsync(conversationId, "", item.Kind, file.Filename ?? "sticker.webp", open.ContentType, open.Content, ct);
+                    }
+
+                    return;
+                }
+            }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                // its words below
+            }
+        }
+
+        await api.PostAsync(conversationId, item.Content, item.Kind, ct);
+    }
 
     /// <summary>The client's conversation in Chatwoot, made on the first message.</summary>
     public async Task<ChatwootThread> ThreadAsync(string waId, string? name, CancellationToken ct)
@@ -239,9 +309,13 @@ public sealed class ChatwootMirror(IChatwootApi api, IChatwootStore store, TimeP
 /// What Chatwoot tells the api (webhook): a staff member answered, or resolved the conversation
 /// (the owner's choice: resolving hands the client back to Hazem).
 /// </summary>
-public sealed class ChatwootEvents(IChatwootApi api, IChatwootStore store, SendOutbound send, StaffEvents staff, TimeProvider clock)
+public sealed class ChatwootEvents(IChatwootApi api, IChatwootStore store, SendOutbound send, StaffEvents staff, TimeProvider clock,
+    IApprovedTexts texts)
 {
     public const string RequestedByPrefix = "chatwoot:";
+
+    /// <summary>Hazem's own approved texts sent from here («معاك …»): the same sender as his replies.</summary>
+    public const string HazemSender = "hazem-api";
 
     public enum Result
     {
@@ -278,6 +352,9 @@ public sealed class ChatwootEvents(IChatwootApi api, IChatwootStore store, SendO
 
             return Result.Ignored;
         }
+
+        // v1.117: the office joins the conversation: the client first hears who is with him («معاك محمد من مكتب…»), once.
+        await JoinedAsync(thread, m, ct);
 
         SendResult result;
         try
@@ -325,8 +402,68 @@ public sealed class ChatwootEvents(IChatwootApi api, IChatwootStore store, SendO
             return Result.Ignored;
         }
 
+        // v1.117 (the owner: «ولما يرجع لحازم برضو نفس الكلام»): the client hears that Hazem is with him again. Outside WhatsApp's
+        // 24 hours it cannot go out: the staff see why in a note. Then the note that he is Hazem's again, the last thing they see.
+        if (await TextAsync(TextKeys.HazemBack, ct) is { } back
+            && await SayAsync(thread, back, $"chatwoot:back:{conversationId}:{clock.GetUtcNow().ToUnixTimeSeconds()}", ct) is { Ok: false } failed)
+        {
+            await NoteAsync(conversationId, ChatwootText.NotSent(failed.ErrorCode), ct);
+        }
+
         await NoteAsync(conversationId, ChatwootText.HandedBack, ct);
         return Result.HandedBack;
+    }
+
+    /// <summary>
+    /// v1.117 (the owner: «لما انا اخش في المحادثة… رسالة كده تقول له معاك… موظف اسمه محمد مثلا من مكتب سعد فتحي سعد»): before a
+    /// staff member's reply that brings the office into the conversation (<see cref="StaffEvents.OfficeJoinsAsync"/>), who is with
+    /// the client now, by the first name of the panel account. Never in the way of the reply: without a panel account behind the
+    /// Chatwoot user, or with the text off in «النصوص», nothing is said.
+    /// </summary>
+    private async Task JoinedAsync(ChatwootThread thread, StaffMessage m, CancellationToken ct)
+    {
+        if (m.SenderUserId is not { } user || !await staff.OfficeJoinsAsync(thread.WaId, clock.GetUtcNow(), ct)
+            || await store.StaffAsync(user, ct) is not { } who || ChatwootText.FirstName(who.DisplayName, who.Role) is not { } name
+            || await TextAsync(TextKeys.StaffJoined, ct) is not { } said)
+        {
+            return;
+        }
+
+        await SayAsync(thread, said.Replace("{{name}}", name, StringComparison.Ordinal), $"chatwoot:{m.MessageId}:joined", ct);
+    }
+
+    private async Task<string?> TextAsync(string key, CancellationToken ct) =>
+        (await texts.GetActiveAsync(ct)).TryGetValue(key, out var t) && t.Active ? t.Text : null;
+
+    /// <summary>
+    /// v1.117: one of Hazem's approved texts to the client, through n8n with every guard (the test numbers, the 24 hours, once per
+    /// id), then its copy in Chatwoot as his. Null when n8n's answer was lost: it may have gone out, so it is never sent again.
+    /// </summary>
+    private async Task<SendResult?> SayAsync(ChatwootThread thread, string text, string id, CancellationToken ct)
+    {
+        SendResult result;
+        try
+        {
+            result = await send.SendAsync(new OutboundMessage(ActionType.SendText, thread.WaId, id, HazemSender, Text: text), ct);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return null;
+        }
+
+        if (result.Ok)
+        {
+            try
+            {
+                await api.PostAsync(thread.ConversationId, text, ChatwootPost.Outgoing, ct);
+            }
+            catch (Exception e) when (e is HttpRequestException or TaskCanceledException or ChatwootException)
+            {
+                // the copy is a courtesy: the client has the message
+            }
+        }
+
+        return result;
     }
 
     private async Task NoteAsync(long conversationId, string text, CancellationToken ct)
@@ -447,7 +584,24 @@ public static class ChatwootText
         _ => "حصلت مشكلة. جرّب تاني، أو كلّم مدير المكتب.",
     }) + $" ({code ?? "error"})";
 
-    public static string Client(IncomingMessage m)
+    /// <summary>
+    /// v1.117: how the client hears who is with him («معاك …»): the first name of the panel account, its title taken off, and
+    /// «أستاذ» before a lawyer's. Null when the account has no name.
+    /// </summary>
+    public static string? FirstName(string displayName, string role)
+    {
+        var name = System.Text.RegularExpressions.Regex.Replace(displayName.Trim(), @"^(الأستاذ|الاستاذ|أستاذ|استاذ|المستشار|الدكتور|دكتور|أ\.)\s*", "");
+        var first = name.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
+        return string.IsNullOrEmpty(first) ? null : role == Permissions.Lawyer ? $"أستاذ {first}" : first;
+    }
+
+    /// <summary>
+    /// The client's message as Chatwoot shows it. A file shows its kind only (T-24: pictures and papers stay in the panel).
+    /// v1.117 (the owner: «ليه اللي في الشات ووت مش موجود… لما حد بيبعت ملفات»): a picture's or a paper's line links to his own
+    /// files in «المستندات» (<paramref name="filesLink"/>, the panel's sign-in first); a voice note shows its words, or says it
+    /// could not be written out (Hazem did not hear it either); a sticker goes as it is (see the mirror), its kind otherwise.
+    /// </summary>
+    public static string Client(IncomingMessage m, string? filesLink = null)
     {
         var note = m.Type switch
         {
@@ -466,7 +620,14 @@ public static class ChatwootText
         var parts = new List<string>();
         if (note is not null)
         {
-            parts.Add(m.IsMedia ? $"[{note} — بتتفتح من لوحة المكتب]" : $"[{note}]");
+            parts.Add(m.Type switch
+            {
+                MessageType.Image when filesLink is not null => $"[{note} — افتحها من «المستندات»]\n{filesLink}",
+                MessageType.Document when filesLink is not null => $"[{note} — افتحه من «المستندات»]\n{filesLink}",
+                MessageType.Audio when m.Transcript?.Status == Transcript.Failed => $"[{note} — ما اتفرّغتش]",
+                MessageType.Audio or MessageType.Sticker => $"[{note}]",
+                _ => m.IsMedia ? $"[{note} — بتتفتح من لوحة المكتب]" : $"[{note}]",
+            });
         }
 
         if (!string.IsNullOrWhiteSpace(m.Text))

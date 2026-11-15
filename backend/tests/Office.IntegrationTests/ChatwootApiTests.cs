@@ -340,6 +340,8 @@ public sealed class ChatwootApiTests(TestDatabase db) : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, r.StatusCode);
         Assert.Equal("bot_active", await State());
         Assert.Contains("رجعت لحازم", (string)_factory.Chatwoot.Messages(conversation).Last()["content"]!);
+        // v1.117 (0088): the client hears «معاك حازم تاني…», through n8n like any message to him
+        Assert.Contains(_factory.N8n.Requests, q => q.Body.Contains("chatwoot:back:", StringComparison.Ordinal));
         Assert.NotEmpty(await Turn(Text("محمد أحمد علي حسن")));
     }
 

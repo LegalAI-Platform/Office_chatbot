@@ -19,7 +19,8 @@ public static class DocumentSources
     public const string Document = "document";
 }
 
-public sealed record DocumentQuery(string? Search, string? Kind, string? Source, int Page);
+/// <summary><paramref name="Client"/> (v1.117): one client's files only, by his id in the panel (the link from Chatwoot).</summary>
+public sealed record DocumentQuery(string? Search, string? Kind, string? Source, int Page, Guid? Client = null);
 
 /// <summary>One file. <paramref name="Index"/>: its message's place in the turn (a message's file); 0 otherwise.</summary>
 public sealed record DocumentFile(string Source, Guid Id, int Index, string Kind, string? Mime, string? Name, DateTimeOffset ReceivedAt,
@@ -37,8 +38,9 @@ public interface IPanelDocumentStore
     /// each with his newest files. <paramref name="allClients"/>: every client's; else those of <paramref name="staffId"/>'s
     /// tasks and of the unassigned ones.
     /// </summary>
+    /// <remarks><paramref name="person"/> (v1.117): that client's files only, the search aside (still only if the viewer may see them).</remarks>
     Task<DocumentPage> ListAsync(SearchTerm term, string? kind, string? source, bool allClients, Guid? staffId, int page, int pageSize,
-        int perClient, CancellationToken ct);
+        int perClient, CancellationToken ct, Guid? person = null);
 
     /// <summary>Where one file is, and whose it is; null when there is no such file.</summary>
     Task<(ClientFileRef File, Guid PersonId)?> FileAsync(string source, Guid id, int index, CancellationToken ct);
@@ -54,10 +56,19 @@ public sealed class PanelDocuments(IPanelDocumentStore store)
     public const int PageSize = 20;
     public const int PerClient = 12;
 
+    /// <summary>v1.117: one client's files (the link from Chatwoot): all of them, not his newest 12.</summary>
+    public const int OneClient = 500;
+
     public Task<DocumentPage> ListAsync(Viewer viewer, DocumentQuery q, CancellationToken ct)
     {
         var kind = q.Kind is DocumentSources.Image or DocumentSources.Document ? q.Kind : null;
         var source = q.Source is { } s && DocumentSources.All.Contains(s) ? s : null;
+        if (q.Client is { } client)
+        {
+            // v1.117 (the owner: «ليه اللي في الشات ووت مش موجود… لما حد بيبعت ملفات»): Chatwoot's line opens this client's files
+            return store.ListAsync(SearchTerm.Parse(null), kind, source, viewer.Can(Permissions.TasksViewAll), viewer.StaffId, 1, PageSize,
+                OneClient, ct, client);
+        }
         var term = SearchTerm.Parse(q.Search);
         if (!string.IsNullOrWhiteSpace(q.Search) && term.IsEmpty)
         {

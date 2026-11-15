@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { errorMessage } from "../../shared/api/client";
 import { cairoWhen } from "../../shared/lib/time";
 import { useUrlState } from "../../shared/lib/url";
@@ -20,6 +20,9 @@ const SOURCES: { value: SourceFilter; label: string }[] = [
   { value: "service", label: "مستندات الخدمات" },
   { value: "urf", label: "مستندات العرفي" },
 ];
+
+/** A client's id in the panel, as Chatwoot's link carries it. */
+const ONE_CLIENT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Where a file came from, as its chip says it, and the page that has it. */
 const FROM: Record<DocumentFile["source"], { label: string; page: string; to: string }> = {
@@ -53,7 +56,11 @@ export function DocumentsPage() {
     const t = setTimeout(() => { setQ(text.trim()); setPage(1); }, 250);
     return () => clearTimeout(t);
   }, [text]);
-  const list = useDocuments(q, kind, source, page);
+  // v1.117: Chatwoot's line links here with one client (?client=, his id in the panel, never his number)
+  const [params, setParams] = useSearchParams();
+  const client = ONE_CLIENT.test(params.get("client") ?? "") ? params.get("client") : null;
+  const allClients = () => setParams((p) => { const next = new URLSearchParams(p); next.delete("client"); return next; }, { replace: true });
+  const list = useDocuments(q, kind, source, page, client);
   const pages = list.data ? Math.max(1, Math.ceil(list.data.total / list.data.page_size)) : 1;
 
   return (
@@ -77,12 +84,23 @@ export function DocumentsPage() {
         </div>
       </header>
 
+      {client ? (
+        <p role="status" className="liquid flex flex-wrap items-center gap-2.5 rounded-[18px] px-4 py-3 text-[14px]">
+          <Icon name="document" className="size-[18px] shrink-0 text-gold-ink" />
+          <span className="min-w-0 flex-1">ملفات عميل واحد فقط، من الرابط في Chatwoot.</span>
+          <button type="button" onClick={() => { allClients(); setPage(1); }}
+            className="min-h-9 rounded-full border border-line/70 bg-card/60 px-3.5 text-[13.5px] font-semibold hover:bg-card/80">كل المستندات</button>
+        </p>
+      ) : null}
+
       <section aria-label="البحث والتصفية" className="liquid grid gap-3 rounded-[22px] p-4 max-sm:p-2.5 sm:p-5">
-        <label className="flex min-h-11 items-center gap-2.5 rounded-full border border-line/70 bg-card/60 px-4 focus-within:border-gold">
-          <Icon name="search" className="size-[18px] shrink-0 text-ink-soft" />
-          <input type="search" value={text} onChange={(e) => setText(e.target.value)} aria-label="ابحث في المستندات" autoComplete="off"
-            placeholder="اسم العميل أو آخر أرقام هاتفه..." className="min-h-10 min-w-0 flex-1 bg-transparent text-[14px] outline-none" />
-        </label>
+        {client ? null : (
+          <label className="flex min-h-11 items-center gap-2.5 rounded-full border border-line/70 bg-card/60 px-4 focus-within:border-gold">
+            <Icon name="search" className="size-[18px] shrink-0 text-ink-soft" />
+            <input type="search" value={text} onChange={(e) => setText(e.target.value)} aria-label="ابحث في المستندات" autoComplete="off"
+              placeholder="اسم العميل أو آخر أرقام هاتفه..." className="min-h-10 min-w-0 flex-1 bg-transparent text-[14px] outline-none" />
+          </label>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex gap-1 rounded-full border border-line/60 bg-card/45 p-1" role="tablist" aria-label="نوع الملف">
             {KINDS.map((k) => (
@@ -103,7 +121,7 @@ export function DocumentsPage() {
       {list.isPending ? <Loading /> : list.isError ? <ErrorState message={errorMessage(list.error)} onRetry={() => void list.refetch()} /> : (
         list.data.clients.length === 0 ? (
           <p className="liquid rounded-[22px] px-6 py-10 text-center text-[15px] text-ink-soft">
-            {q ? "لا توجد مستندات لهذا البحث." : "لا توجد مستندات بعد."}
+            {client ? "لا توجد مستندات لهذا العميل تظهر لحسابك." : q ? "لا توجد مستندات لهذا البحث." : "لا توجد مستندات بعد."}
           </p>
         ) : (
           <>

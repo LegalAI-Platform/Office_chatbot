@@ -56,4 +56,49 @@ describe("«المستندات»", () => {
     await waitFor(() => expect(bodies).toContainEqual({ q: "٧١٣", kind: "document", source: null, page: 1 }));
     expect(router.state.location.search).not.toContain("٧١٣"); // never in the address
   });
+
+  // v1.117 (the owner: «ليه اللي في الشات ووت مش موجود… لما حد بيبعت ملفات»): Chatwoot's line opens one client's files
+  it("opens one client's files from Chatwoot's link, by his id, and goes back to everyone's", async () => {
+    const client = "0b9c8d7e-1f2a-4b3c-9d4e-5f6a7b8c9d0e";
+    const bodies: unknown[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      const path = String(url);
+      if (path.endsWith("/auth/csrf")) return Response.json({ token: "t" });
+      if (path.endsWith("/documents")) {
+        bodies.push(JSON.parse(String(init?.body)));
+        return Response.json(page);
+      }
+      return Response.json({ error: "not_found" }, { status: 404 });
+    });
+    const router = createMemoryRouter([{ path: "*", element: <DocumentsPage /> }], { initialEntries: [`/documents?client=${client}`] });
+    render(<QueryClientProvider client={makeQueryClient()}><RouterProvider router={router} /></QueryClientProvider>);
+
+    expect(await screen.findByRole("heading", { level: 2, name: "أحمد مصطفى" })).toBeTruthy();
+    expect(bodies[0]).toEqual({ q: null, kind: null, source: null, page: 1, client });
+    expect(screen.getByRole("status").textContent).toContain("ملفات عميل واحد فقط");
+    expect(screen.queryByRole("searchbox", { name: "ابحث في المستندات" })).toBeNull(); // his files, not a search
+
+    fireEvent.click(screen.getByRole("button", { name: "كل المستندات" }));
+    await waitFor(() => expect(bodies).toContainEqual({ q: null, kind: null, source: null, page: 1 }));
+    expect(router.state.location.search).not.toContain("client");
+    expect(screen.getByRole("searchbox", { name: "ابحث في المستندات" })).toBeTruthy();
+  });
+
+  it("never takes anything but a client's id from the address", async () => {
+    const bodies: unknown[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      const path = String(url);
+      if (path.endsWith("/auth/csrf")) return Response.json({ token: "t" });
+      if (path.endsWith("/documents")) {
+        bodies.push(JSON.parse(String(init?.body)));
+        return Response.json(page);
+      }
+      return Response.json({ error: "not_found" }, { status: 404 });
+    });
+    const router = createMemoryRouter([{ path: "*", element: <DocumentsPage /> }], { initialEntries: ["/documents?client=201000000071"] });
+    render(<QueryClientProvider client={makeQueryClient()}><RouterProvider router={router} /></QueryClientProvider>);
+
+    expect(await screen.findByRole("heading", { level: 2, name: "أحمد مصطفى" })).toBeTruthy();
+    expect(bodies[0]).toEqual({ q: null, kind: null, source: null, page: 1 }); // a number is no client's id
+  });
 });
