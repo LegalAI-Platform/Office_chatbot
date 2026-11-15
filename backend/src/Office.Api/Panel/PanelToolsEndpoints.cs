@@ -39,7 +39,10 @@ public static partial class PanelToolsEndpoints
 
         lists.MapPost("", async (ListEntryRequest? body, HttpContext ctx, PanelTools tools, CancellationToken ct) =>
         {
-            var error = await tools.AddToListAsync(ctx.CurrentUser().Id, body?.Kind, body?.Phone, body?.Name, body?.StaffName, body?.Note, ct);
+            // v1.118: a task's client by his own key (a number or a WhatsApp username's), or a number typed
+            var error = body?.TaskId is { } taskId
+                ? await tools.AddClientToListAsync(ctx.CurrentUser().Id, body.Kind, taskId, body.StaffName, body.Note, ct)
+                : await tools.AddToListAsync(ctx.CurrentUser().Id, body?.Kind, body?.Phone, body?.Name, body?.StaffName, body?.Note, ct);
             return error is null ? Results.NoContent() : Results.BadRequest(new { error });
         });
 
@@ -209,7 +212,8 @@ public static partial class PanelToolsEndpoints
 
     public sealed record UnmuteRequest(string? WaId);
 
-    public sealed record ListEntryRequest(string? Kind, string? Phone, string? Name, string? StaffName, string? Note);
+    /// <summary><paramref name="TaskId"/> (v1.118): that task's client instead of a phone (his name is the office's).</summary>
+    public sealed record ListEntryRequest(string? Kind, string? Phone, string? Name, string? StaffName, string? Note, Guid? TaskId = null);
 
     public sealed record ListImportRequest(string? Kind, string? Csv, bool Replace);
 

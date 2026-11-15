@@ -496,4 +496,27 @@ public sealed class Task08ApiTests(TestDatabase db) : IAsyncLifetime
         Assert.Equal("booking_unavailable", await db.ScalarAsync<string>("SELECT type FROM hazem.staff_tasks"));
         Assert.Equal(0L, await db.ScalarAsync<long>("SELECT count(*) FROM hazem.appointments"));
     }
+
+    [Fact]
+    public async Task V118_the_closed_times_ahead_are_every_closed_day_and_hours_from_today_on()
+    {
+        var staff = await SignIn("yasmin", Permissions.Staff, "ياسمين");
+        // yesterday is behind us: the panel cannot close it any more, so it goes in by hand
+        await db.ExecAsync("INSERT INTO hazem.booking_exceptions (day, kind) VALUES ('2026-11-18', 'closed_day')");
+        foreach (var body in new object[]
+        {
+            new { day = "2028-11-01", kind = "closed_day", reason = "سفر" }, // far ahead: no month limits the list
+            new { day = "2026-11-19", kind = "closed_hours", start = 900, end = 960 },
+            new { day = "2026-11-25", kind = "custom_hours", start = 600, end = 900 }, // other hours, not a closed time
+            new { day = "2026-11-19", kind = "closed_hours", start = 600, end = 660 },
+        })
+        {
+            Assert.Equal(HttpStatusCode.OK, (await staff.PostAsJsonAsync("/api/panel/booking/exceptions", body, Ct)).StatusCode);
+        }
+
+        var closed = (await staff.GetFromJsonAsync<JsonArray>("/api/panel/booking/closed", Ct))!;
+        Assert.Equal(["2026-11-19 closed_hours 600", "2026-11-19 closed_hours 900", "2028-11-01 closed_day "],
+            closed.Select(e => $"{(string?)e!["day"]} {(string?)e["kind"]} {(int?)e["start"]}").ToArray());
+        Assert.Equal(("سفر", "yasmin"), ((string?)closed[2]!["reason"], (string?)closed[2]!["by"]));
+    }
 }

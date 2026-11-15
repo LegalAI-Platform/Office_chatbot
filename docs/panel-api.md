@@ -88,7 +88,7 @@ and it asks the API for nothing.
 | `POST /alerts/read` | view_own | `{ ids }` or `{ ids: null }` (all) |
 | `GET /tasks/{id}/files/{n}` | view_own (and may see the task) | the file of the task turn's n-th message, from storage (read-only key). Pictures, sound, video and PDF open in the browser; anything else downloads as `client-file-<n>.<ext>`. `Content-Security-Policy: sandbox`, never cached. Every opening → `panel_audit task.file_open` (no file name) |
 | `GET /lists?kind&q&page` | lists.manage | `{ total, items }`, 50 a page; `q` = part of the name or 3+ last digits |
-| `POST /lists` | lists.manage | `{ kind, phone, name, staff_name, note }` (adds or updates by kind + number) |
+| `POST /lists` | lists.manage | `{ kind, phone, name, staff_name, note }` (adds or updates by kind + number). **v1.118:** `{ kind, task_id, staff_name, note }` instead puts that task's client on the list by his own key, a username client's too (`unknown_client` when the task has none) |
 | `DELETE /lists/{id}` | lists.manage | |
 | `POST /lists/import` | lists.manage | `{ kind, csv, replace }` → `{ imported, rejected[] }` (as `import-lists`) |
 | `GET /conversations/muted` | conversations.unmute | the muted conversations (S-01) |
@@ -119,6 +119,7 @@ client (B-22) → `{ cancelled, not_told }`. Every change: `booking_changes` and
 | `GET /booking/month?month=YYYY-MM` | schedule.manage | per day: `status` (open, weekly_off, closed, custom_hours, partly_closed), the hours, confirmed bookings, the exceptions |
 | `POST /booking/exceptions` | schedule.manage | `{ day, kind: closed_day\|closed_hours\|custom_hours, start?, end?, reason?, confirm? }`; `past_day` |
 | `DELETE /booking/exceptions/{id}?confirm=true` | schedule.manage | `404 not_found` |
+| `GET /booking/closed` | schedule.manage | **v1.118** («🔒 إغلاق وقت»): every `closed_day` and `closed_hours` from today on, as in the month's `exceptions` (`id, day, kind, start, end, reason, by, at`) |
 | `GET /booking/settings` · `PUT /booking/settings` | schedule.manage | `{ enabled, buffer_minutes, min_notice_hours, horizon_days, max_per_day, slot_step_minutes, offer_count, calendar_id }` (+ read only `calendar_key`, `texts_approved`); a value out of range → its name as the error |
 | `GET /booking/changes` · `POST /booking/undo` | schedule.manage | the last 30 changes · `{ confirm }`: the last one put back (`409 nothing_to_undo`) |
 | `GET /booking/appointments?from&to` | schedule.manage | up to 92 days: service, start, end, state (S-03), name, number, topic, changes, calendar state. **TASK 12:** `attending` («هحضر ✅» for this time) and `reminders` of this time: `[{ kind: day_before\|two_hours, state: scheduled\|sent\|failed\|skipped\|cancelled, due_at, sent_at, channel: message\|template, skip_reason: too_close\|passed\|late\|off, error_code }]` |

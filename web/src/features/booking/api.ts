@@ -49,6 +49,8 @@ export const booking = {
   addException: (body: { day: string; kind: string; start?: number; end?: number; reason?: string; confirm?: boolean }) =>
     api<Done>("POST", "/booking/exceptions", body),
   removeException: (id: string, confirm = false) => api<Done>("DELETE", `/booking/exceptions/${id}${confirm ? "?confirm=true" : ""}`),
+  /** v1.118: the closed days and hours from today on («الأوقات المغلقة القادمة» in «🔒 إغلاق وقت»). */
+  closed: () => api<DayException[]>("GET", "/booking/closed"),
   settings: () => api<Settings>("GET", "/booking/settings"),
   saveSettings: (s: Settings) => api<void>("PUT", "/booking/settings", s),
   changes: () => api<Change[]>("GET", "/booking/changes"),

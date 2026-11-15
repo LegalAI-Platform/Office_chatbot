@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Me } from "../shared/api/types";
@@ -30,6 +30,7 @@ function serve(table: Record<string, Answer | Answer[]>) {
     const a = (Array.isArray(entry) ? entry.shift() : entry)
       ?? (path === "/booking/settings" ? { body: settings } : path === "/booking/changes" ? { body: [] } : path === "/booking/month" ? { body: month }
         : path === "/booking/preview" ? { body: { calendar: "ok", slots: [] } } : path === "/dashboard" || path === "/alerts" ? { body: { unread: 0, items: [], overdue: 0 } }
+          : path === "/booking/closed" ? { body: [] }
           : { status: 404, body: { error: "not_found" } });
     const status = a.status ?? 200;
     return status === 204 || a.body === undefined ? new Response(null, { status }) : Response.json(a.body, { status });
@@ -287,5 +288,96 @@ describe("TASK 08 booking", () => {
     expect(within(staffMenu).getByRole("tab", { name: "الحجز من واتساب" })).toBeTruthy();
     expect(within(staffMenu).queryByRole("tab", { name: "بيانات المكتب والدفع" })).toBeNull();
     expect(within(staffMenu).getByRole("tab", { name: "ساعات العمل" }).getAttribute("aria-selected")).toBe("true");
+  });
+});
+
+// v1.118: «🔒 إغلاق وقت» on the home page (the clock: Thursday 19 November 2026, 12:00 Cairo)
+describe("v1.118 lock a time from the home page", () => {
+  const ahead = { id: "x1", day: "2026-11-24", kind: "closed_hours", start: 900, end: 960, reason: "جلسة", by: "ياسمين" };
+  const lockedAt = (calls: { method: string; path: string; body: unknown }[]) =>
+    calls.filter((c) => c.method === "POST" && c.path === "/booking/exceptions").map((c) => c.body);
+
+  it("closes the whole of today, asks first when a booking is in it, and sends the same request with confirm", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-19T10:00:00Z"));
+    const calls = serve({
+      "GET /auth/me": { body: staff },
+      "GET /booking/closed": { body: [ahead] },
+      "POST /booking/exceptions": [
+        { status: 409, body: { error: "has_bookings", appointments: [appointment] } },
+        { body: { cancelled: 1 } },
+      ],
+    });
+    renderAt("/");
+    fireEvent.click(await screen.findByRole("button", { name: "إغلاق وقت" }));
+    const dialog = await screen.findByRole("dialog", { name: "إغلاق وقت" });
+    // the closed times ahead are in the window, not on the page
+    const list = within(dialog).getByRole("region", { name: "الأوقات المغلقة القادمة" });
+    expect((await within(list).findByText(/15:00–16:00/)).closest("li")?.textContent).toMatch(/جلسة · ياسمين/);
+    expect(within(dialog).getByText(/^اليوم · /).textContent).toMatch(/19 نوفمبر/);
+    fireEvent.click(within(dialog).getByRole("button", { name: "إغلاق" }));
+    const ask = await within(dialog).findByRole("alertdialog", { name: "توجد حجوزات" });
+    expect(within(ask).getByText(/محمد أحمد علي حسن/)).toBeTruthy();
+    fireEvent.click(within(ask).getByRole("button", { name: "متابعة وإبلاغ العملاء" }));
+    expect(await screen.findByText(/تم إغلاق الوقت ✅ عدد الحجوزات الملغاة: 1/)).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(lockedAt(calls)).toEqual([
+      { day: "2026-11-19", kind: "closed_day", reason: "", confirm: false },
+      { day: "2026-11-19", kind: "closed_day", reason: "", confirm: true },
+    ]);
+  });
+
+  it("tomorrow from … to … with a reason, another day by its date, «فتح مرة أخرى», and changing the time asks again", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-19T10:00:00Z"));
+    const calls = serve({
+      "GET /auth/me": { body: staff },
+      "GET /booking/closed": [{ body: [ahead] }, { body: [] }],
+      "POST /booking/exceptions": [
+        { status: 409, body: { error: "has_bookings", appointments: [appointment] } },
+        { body: { cancelled: 0 } },
+      ],
+      "DELETE /booking/exceptions/x1": { body: { cancelled: 0 } },
+    });
+    renderAt("/");
+    fireEvent.click(await screen.findByRole("button", { name: "إغلاق وقت" }));
+    const dialog = await screen.findByRole("dialog", { name: "إغلاق وقت" });
+    // «فتح مرة أخرى» opens it at once, and the list follows
+    fireEvent.click(await within(dialog).findByRole("button", { name: "فتح مرة أخرى" }));
+    expect(await within(dialog).findByText("تم فتح الوقت مرة أخرى ✅")).toBeTruthy();
+    expect(await within(dialog).findByText("لا توجد أوقات مغلقة.")).toBeTruthy();
+    expect(calls.some((c) => c.method === "DELETE" && c.path === "/booking/exceptions/x1")).toBe(true);
+
+    // another day: its date and its name
+    fireEvent.click(within(dialog).getByRole("button", { name: "يوم آخر" }));
+    fireEvent.change(within(dialog).getByLabelText(/التاريخ/), { target: { value: "2026-12-03" } });
+    expect(within(dialog).getByText(/3 ديسمبر/)).toBeTruthy();
+
+    // tomorrow, 14:00 to 15:30 (today's «من» starts at the next quarter: 12:00)
+    fireEvent.click(within(dialog).getByRole("button", { name: "غدًا" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "من … إلى …" }));
+    const from = within(dialog).getByRole("combobox", { name: "من" }) as HTMLSelectElement;
+    expect(from.value).toBe("720");
+    fireEvent.change(from, { target: { value: "840" } });
+    fireEvent.change(within(dialog).getByRole("combobox", { name: "إلى" }), { target: { value: "930" } });
+    fireEvent.change(within(dialog).getByLabelText("السبب (اختياري)"), { target: { value: "جلسة في المحكمة" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "إغلاق" }));
+    expect(await within(dialog).findByRole("alertdialog", { name: "توجد حجوزات" })).toBeTruthy();
+    // a different time is a different question: the bookings' question goes until «إغلاق» asks again
+    fireEvent.change(within(dialog).getByRole("combobox", { name: "إلى" }), { target: { value: "900" } });
+    expect(within(dialog).queryByRole("alertdialog")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "إغلاق" }));
+    expect(await screen.findByText("تم إغلاق الوقت ✅")).toBeTruthy();
+    expect(lockedAt(calls)).toEqual([
+      { day: "2026-11-20", kind: "closed_hours", start: 840, end: 930, reason: "جلسة في المحكمة", confirm: false },
+      { day: "2026-11-20", kind: "closed_hours", start: 840, end: 900, reason: "جلسة في المحكمة", confirm: false },
+    ]);
+  });
+
+  it("is only there for whoever manages the schedule", async () => {
+    serve({ "GET /auth/me": { body: { ...staff, permissions: ["tasks.view_own", "tasks.update", "account.self"] } } });
+    renderAt("/");
+    expect(await screen.findByText("إليك أهم ما تحتاج إلى معرفته اليوم")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "إغلاق وقت" })).toBeNull();
   });
 });

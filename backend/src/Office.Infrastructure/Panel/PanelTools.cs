@@ -129,6 +129,9 @@ public sealed partial class PanelTools(HazemDbContext db, ListImporter importer,
     public const string ErrUnknownText = "unknown_text";
     public const string ErrUnknownStaff = "unknown_staff";
 
+    /// <summary>v1.118: the task named for a list has no client (or no such task).</summary>
+    public const string ErrUnknownClient = "unknown_client";
+
     // ---------- lists (B-14) ----------
 
     public async Task<(IReadOnlyList<ListEntryView> Items, int Total)> ListsAsync(string? kind, string? q, int page, CancellationToken ct)
@@ -165,6 +168,30 @@ public sealed partial class PanelTools(HazemDbContext db, ListImporter importer,
             return ErrInvalidPhone;
         }
 
+        return await AddKeyAsync(by, kind, waId, name, staffName, note, ct);
+    }
+
+    /// <summary>
+    /// v1.118 (the owner, of «قوايم البانل بتقبل أرقام بس… اي الحل», on the plan: «1»): the client of a task onto a list by his own
+    /// key, a number or a WhatsApp username's (migration 0089), so a client whose number WhatsApp hides can be blocked or listed too.
+    /// Nobody types the key: it is the task's client's, with the name the office knows him by.
+    /// </summary>
+    public async Task<string?> AddClientToListAsync(Guid by, string? kind, Guid taskId, string? staffName, string? note, CancellationToken ct)
+    {
+        if (kind is null || !ListImporter.Kinds.Contains(kind))
+        {
+            return ErrInvalidKind;
+        }
+
+        var client = await (from t in db.StaffTasks.AsNoTracking()
+                            join p in db.Persons.AsNoTracking() on t.PersonId equals p.Id
+                            where t.Id == taskId
+                            select new { p.WaId, p.OfficeName }).FirstOrDefaultAsync(ct);
+        return client is null ? ErrUnknownClient : await AddKeyAsync(by, kind, client.WaId, client.OfficeName, staffName, note, ct);
+    }
+
+    private async Task<string?> AddKeyAsync(Guid by, string kind, string waId, string? name, string? staffName, string? note, CancellationToken ct)
+    {
         name = string.IsNullOrWhiteSpace(name) ? null : name.Trim();
         note = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
         if (name?.Length > 120 || note?.Length > 500)

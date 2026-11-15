@@ -28,7 +28,13 @@ const LIVE = 60_000;
  * «الرئيسية» exactly as the owner's mockups lay it out. Tasks are real (TASK 07a); appointments and
  * the receipts waiting for a review come from the payments (TASK 09); today's and the next appointments are the booking's.
  */
-export function HomePage() {
+export function HomePage({ actions }: {
+  /**
+   * v1.118: the banner's buttons under the greeting, given by the app (features stay apart): «🔒 إغلاق وقت» is the booking's
+   * own, and shows itself only to whoever manages the schedule.
+   */
+  actions?: ReactNode;
+} = {}) {
   const { data: me } = useMe();
   const dash = useDashboard();
   // TASK 09: the receipts waiting for a person's review (the system never confirms a payment).
@@ -71,6 +77,9 @@ export function HomePage() {
         <div className="grid min-h-[13rem] content-center gap-1 px-4 pt-4 pb-20 lg:px-7">
           <h1 className="text-[26px] leading-tight font-bold text-hello lg:text-[34px]">{greeting} يا {name}</h1>
           <p className="text-[15px] lg:text-[18px]">إليك أهم ما تحتاج إلى معرفته اليوم</p>
+          {/* v1.118: «🔒 إغلاق وقت» (the owner, for the lawyer: close a time from the phone, at any hour, without going through
+              «المواعيد»); the margin keeps it clear of the cards over the banner, and an empty row takes no room */}
+          <div className="mt-2 mb-3 flex flex-wrap gap-2 empty:hidden">{actions}</div>
         </div>
       </section>
 
