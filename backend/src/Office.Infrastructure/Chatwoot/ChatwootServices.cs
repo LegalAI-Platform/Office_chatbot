@@ -175,6 +175,22 @@ public sealed class ChatwootApi(HttpClient http, IOptions<ChatwootOptions> optio
         }
     }
 
+    /// <summary>v1.119: the window label (the other two taken off, every other label kept) and «الرد مفتوح لحد».</summary>
+    public async Task SetWindowAsync(long conversationId, string label, string until, CancellationToken ct)
+    {
+        var (account, _, _) = await IdsAsync(ct);
+        var path = $"/api/v1/accounts/{account}/conversations/{conversationId}";
+        var now = await SendAsync(HttpMethod.Get, $"{path}/labels", O.BotToken, null, ct);
+        var labels = (now["payload"]?.AsArray() ?? []).Select(l => (string?)l).OfType<string>()
+            .Where(l => !WindowLabel.All.Contains(l, StringComparer.Ordinal)).Append(label).ToArray();
+        await SendAsync(HttpMethod.Post, $"{path}/labels", O.BotToken, new { labels }, ct);
+        await SendAsync(HttpMethod.Post, $"{path}/custom_attributes", O.BotToken,
+            new { custom_attributes = new Dictionary<string, string> { [WindowUntilAttribute] = until } }, ct);
+    }
+
+    /// <summary>v1.119: the conversation attribute «الرد مفتوح لحد» (infra/chatwoot/setup.rb defines it).</summary>
+    public const string WindowUntilAttribute = "window_until";
+
     public async Task<long> SystemUserIdAsync(CancellationToken ct) => (await IdsAsync(ct)).User;
 
     public async Task<long> CreateUserAsync(string name, string email, CancellationToken ct)

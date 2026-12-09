@@ -71,8 +71,28 @@ public sealed record UrfCase(
         return kept.Count == 0 ? null : string.Join(',', kept);
     }
 
-    /// <summary>B-11.5: what to send, from the answers. v1.68: one paper for a divorce or a khul, the death certificate for a widow.</summary>
-    public string Documents()
+    /// <summary>
+    /// B-11.5: every paper the case needs, from the answers (the offer and the panel). v1.68: one paper for a divorce or a khul,
+    /// the death certificate for a widow. v1.119 (the owner: «لا بلاش تقول لها تبعت… تجيبها المكتب»): that paper is brought to the
+    /// office on the day, so it is named with «(تتجاب المكتب)».
+    /// </summary>
+    public string Documents() => string.Join("، و", Items(withPaper: true));
+
+    /// <summary>v1.119: the papers sent here as pictures after the receipt (urf_send_documents): all but <see cref="Paper"/>.</summary>
+    public string ToSend() => string.Join("، و", Items(withPaper: false));
+
+    /// <summary>
+    /// v1.119: the paper of the wife's past that is brought to the office, never sent: the divorce paper or the khul ruling,
+    /// or the death certificate of the late husband. Null for a first marriage, a case that is not a marriage, or no answer yet.
+    /// </summary>
+    public static string? Paper(string? wifePast) => wifePast switch
+    {
+        "divorced" or "khul" => "مستند الطلاق أو حكم الخلع",
+        "widow" => "شهادة وفاة الزوج السابق",
+        _ => null,
+    };
+
+    private List<string> Items(bool withPaper)
     {
         var items = IsMarriage
             ? new List<string> { "بطاقة الزوج", "بطاقة الزوجة" }
@@ -82,13 +102,9 @@ public sealed record UrfCase(
             items.Add($"بطاقة الولي ({guardian})");
         }
 
-        if (WifePast is "divorced" or "khul")
+        if (withPaper && Paper(WifePast) is { } paper)
         {
-            items.Add("مستند الطلاق أو حكم الخلع");
-        }
-        else if (WifePast == "widow")
-        {
-            items.Add("شهادة وفاة الزوج السابق");
+            items.Add($"{paper} (تتجاب المكتب)");
         }
 
         if (Witnesses == "own")
@@ -96,7 +112,7 @@ public sealed record UrfCase(
             items.Add("بطاقتين الشاهدين");
         }
 
-        return string.Join("، و", items);
+        return items;
     }
 
     /// <summary>B-11.7: who comes to the office.</summary>

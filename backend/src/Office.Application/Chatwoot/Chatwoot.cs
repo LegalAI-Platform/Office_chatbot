@@ -47,6 +47,12 @@ public interface IChatwootApi
     Task PostFileAsync(long conversationId, string content, ChatwootPost kind, string fileName, string contentType, Stream file,
         CancellationToken ct) => PostAsync(conversationId, content, kind, ct);
 
+    /// <summary>
+    /// v1.119 (TASK 22 2.3): the conversation's WhatsApp-window label (one of <see cref="WindowLabel.All"/>, the others taken off,
+    /// any other label kept) and its attribute «الرد مفتوح لحد». Without the call, nothing.
+    /// </summary>
+    Task SetWindowAsync(long conversationId, string label, string until, CancellationToken ct) => Task.CompletedTask;
+
     /// <summary>Who «حازم (النظام)» is: what it wrote comes back by webhook and is not sent again.</summary>
     Task<long> SystemUserIdAsync(CancellationToken ct);
 
@@ -234,13 +240,37 @@ public sealed class ChatwootMirror(IChatwootApi api, IChatwootStore store, TimeP
     /// </summary>
     public static IEnumerable<ChatwootItem> Posts(PendingTurn turn, string? filesLink = null) =>
         turn.Messages.Where(m => turn.Early?.Contains(m.Wamid) != true)
-            .Select(m => new ChatwootItem(ChatwootText.Client(m, filesLink), ChatwootPost.Incoming, Sticker(m)))
+            .Select(m => new ChatwootItem(ChatwootText.Client(m, filesLink), ChatwootPost.Incoming, Playable(m)))
             .Concat(turn.Actions.Select(ChatwootText.Hazem).OfType<string>().Select(t => new ChatwootItem(t, ChatwootPost.Outgoing)));
 
-    private static ClientFileRef? Sticker(IncomingMessage m) =>
-        m.Type == MessageType.Sticker && m.Media is { Status: MediaStatus.Stored, Bucket: "office-media", Key: { } key } media
-            ? new ClientFileRef("sticker", "office-media", key, media.MimeType ?? "image/webp", "sticker.webp")
+    /// <summary>
+    /// The file Chatwoot shows with the client's message: a sticker (v1.117), or (v1.119, TASK 22 Part B; the owner: «عايز اعمل
+    /// للاوديو بلاي باك… عشان اتفرغ ما اتفرغش انا اقدر اسمعه») a voice note or an audio file, played there whoever holds the chat.
+    /// The media bucket only: pictures and papers (office-sensitive) never go into Chatwoot (T-24).
+    /// </summary>
+    public static ClientFileRef? Playable(IncomingMessage m) =>
+        m.Media is { Status: MediaStatus.Stored, Bucket: "office-media", Key: { } key } media
+            ? m.Type switch
+            {
+                MessageType.Sticker => new ClientFileRef("sticker", "office-media", key, media.MimeType ?? "image/webp", "sticker.webp"),
+                MessageType.Audio => new ClientFileRef("audio", "office-media", key, media.MimeType ?? "audio/ogg", AudioName(media.MimeType, media.Voice)),
+                _ => null,
+            }
             : null;
+
+    private static string AudioName(string? mime, bool? voice)
+    {
+        var ext = (mime?.Split(';')[0].Trim()) switch
+        {
+            "audio/mpeg" or "audio/mp3" => "mp3",
+            "audio/mp4" or "audio/m4a" or "audio/x-m4a" => "m4a",
+            "audio/aac" => "aac",
+            "audio/amr" => "amr",
+            "audio/wav" or "audio/x-wav" => "wav",
+            _ => "ogg", // WhatsApp's voice notes: audio/ogg; codecs=opus
+        };
+        return voice == false ? $"audio.{ext}" : $"voice.{ext}";
+    }
 
     /// <summary>
     /// One post. v1.117: with its file when it has one and the file can be read and sent; otherwise its words, so a sticker never
@@ -256,7 +286,9 @@ public sealed class ChatwootMirror(IChatwootApi api, IChatwootStore store, TimeP
                 {
                     await using (open.Content)
                     {
-                        await api.PostFileAsync(conversationId, "", item.Kind, file.Filename ?? "sticker.webp", open.ContentType, open.Content, ct);
+                        // a sticker alone; a voice note with its line under it (its words, or «ما اتفرّغتش»)
+                        var words = file.Type == "sticker" ? "" : item.Content;
+                        await api.PostFileAsync(conversationId, words, item.Kind, file.Filename ?? "sticker.webp", open.ContentType, open.Content, ct);
                     }
 
                     return;
@@ -582,7 +614,7 @@ public static class ChatwootText
         "TOKEN_INVALID" => "ربط واتساب محتاج يتظبط. كلّم مدير المكتب.",
         "n8n_unreachable" or "NETWORK_OR_UNKNOWN" or "API_UNAVAILABLE" => "السيستم ما قدرش يوصل لواتساب دلوقتي. جرّب تاني بعد شوية.",
         _ => "حصلت مشكلة. جرّب تاني، أو كلّم مدير المكتب.",
-    }) + $" ({code ?? "error"})";
+    }) + $" ({code ?? "error"})" + (code == "OUTSIDE_24H_WINDOW" ? "\n" + FollowUpText.Hint : ""); // v1.119
 
     /// <summary>
     /// v1.117: how the client hears who is with him («معاك …»): the first name of the panel account, its title taken off, and

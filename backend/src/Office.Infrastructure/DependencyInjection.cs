@@ -136,6 +136,9 @@ public static class DependencyInjection
         services.AddScoped<Application.Chatwoot.ChatwootMirror>();
         services.AddScoped<Application.Chatwoot.ChatwootEvents>();
         services.AddScoped<Application.Chatwoot.ChatwootAccounts>();
+        // v1.119 (TASK 22): «📩 ابعت رسالة متابعة» and the WhatsApp-window labels
+        services.AddScoped<Application.Chatwoot.IFollowUpStore, Chatwoot.FollowUpStore>();
+        services.AddScoped<Application.Chatwoot.FollowUps>();
 
         // TASK 08 (DECISIONS v1.12): the booking. The hours from the panel, the busy times from the
         // lawyer's Google Calendar (a service account; no loggers: the requests carry its token).

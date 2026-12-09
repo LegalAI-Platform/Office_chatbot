@@ -41,6 +41,50 @@ public sealed class V117LastHourTests
     }
 }
 
+/// <summary>v1.119 (TASK 22 Part A): the 24-hour label, the template's words and {{2}}.</summary>
+public sealed class V119FollowUpRulesTests
+{
+    private static readonly DateTimeOffset Now = AvailabilityTests.At(19, 12);
+
+    [Fact]
+    public void The_label_follows_the_time_left()
+    {
+        Assert.Equal(WindowLabel.Open, WindowLabel.For(Now.AddHours(24), Now));
+        Assert.Equal(WindowLabel.Open, WindowLabel.For(Now.AddHours(2).AddMinutes(1), Now));
+        Assert.Equal(WindowLabel.Closing, WindowLabel.For(Now.AddHours(2), Now));
+        Assert.Equal(WindowLabel.Closing, WindowLabel.For(Now.AddMinutes(1), Now));
+        Assert.Equal(WindowLabel.Closed, WindowLabel.For(Now, Now));
+        Assert.Equal(WindowLabel.Closed, WindowLabel.For(Now.AddMinutes(-1), Now));
+        Assert.Equal(WindowLabel.Closed, WindowLabel.For(null, Now)); // he never wrote
+    }
+
+    [Fact]
+    public void What_is_open_for_him_in_order()
+    {
+        Assert.Equal("طلب مراجعة العقد", new FollowUpFacts(null, "مراجعة العقد", true, true, "x").Topic());
+        Assert.Equal("طلب العرفي", new FollowUpFacts(null, null, true, true, "x").Topic());
+        Assert.Equal("ميعاد الاستشارة", new FollowUpFacts(null, null, false, true, "x").Topic());
+        Assert.Equal("x", new FollowUpFacts(null, null, false, false, "x").Topic());
+        Assert.Equal(FollowUpFacts.Fallback, new FollowUpFacts(null, null, false, false, null).Topic());
+    }
+
+    [Fact]
+    public void The_words_shown_are_the_template_s_filled()
+    {
+        Assert.Equal(
+            "السلام عليكم أحمد، معاك مكتب المستشار سعد فتحي سعد للمحاماة. حابين نكمّل مع حضرتك بخصوص طلب العرفي. برجاء الرد على الرسالة دي عشان نستكمل طلبك.",
+            FollowUpTemplate.Fill("أحمد", "طلب العرفي").Shown);
+        Assert.StartsWith("السلام عليكم، معاك", FollowUpTemplate.Fill(" ", "x").Shown, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("📩 ابعت رسالة متابعة", true)]
+    [InlineData("  📩 ابعت رسالة متابعة لو سمحت", true)]
+    [InlineData("⚠️ الرد ده ما اتبعتش… دوس «📩 ابعت رسالة متابعة»", false)] // Hazem's own hint never triggers it
+    [InlineData(null, false)]
+    public void Only_the_macro_s_note_asks_for_it(string? note, bool trigger) => Assert.Equal(trigger, FollowUpTemplate.IsTrigger(note));
+}
+
 public sealed class V117ChatwootTextTests
 {
     private const string Link = "https://panel.example.test/documents?client=00000000-0000-0000-0000-0000000000aa";
@@ -236,6 +280,60 @@ public sealed class V117ChatwootEventsTests
         Assert.Equal(("[🙂 ستيكر]", ChatwootPost.Incoming), api.Posts[^1]);
     }
 
+    // ---------- v1.119 (TASK 22 Part B): the client's voice note plays in Chatwoot, whoever holds the chat ----------
+
+    [Fact]
+    public async Task V119_a_voice_note_goes_with_its_file_and_its_words_under_it()
+    {
+        var media = new MediaRef(MediaStatus.Stored, "office-media", "v1", "audio/ogg; codecs=opus", Voice: true);
+        var heard = new IncomingMessage("w11", MessageType.Audio, null, null, null, null, media, new Transcript(Transcript.Done, "الجلسة بكرة", "ar"));
+        store.Turns.Add(new PendingTurn("wt:11", WaId, null, [heard], [], 0, 0));
+        await new ChatwootMirror(api, store, new Clock(Now), new Files(found: true)).SyncAsync(Ct);
+        Assert.Equal([("voice.ogg", "audio/ogg; codecs=opus")], api.Files);
+        Assert.Equal(["[🎤 رسالة صوتية]\n«الجلسة بكرة»"], api.FileWords);
+    }
+
+    [Fact]
+    public async Task V119_a_voice_note_not_written_out_still_plays_and_says_so()
+    {
+        var media = new MediaRef(MediaStatus.Stored, "office-media", "v2", "audio/ogg", Voice: true);
+        var failed = new IncomingMessage("w12", MessageType.Audio, null, null, null, null, media, new Transcript(Transcript.Failed, null, "ar"));
+        store.Turns.Add(new PendingTurn("wt:12", WaId, null, [failed], [], 0, 0));
+        await new ChatwootMirror(api, store, new Clock(Now), new Files(found: true)).SyncAsync(Ct);
+        Assert.Equal(["[🎤 رسالة صوتية — ما اتفرّغتش]"], api.FileWords);
+    }
+
+    [Fact]
+    public async Task V119_a_voice_note_whose_file_cannot_be_read_shows_its_words_alone()
+    {
+        var media = new MediaRef(MediaStatus.Stored, "office-media", "v3", "audio/ogg", Voice: true);
+        var heard = new IncomingMessage("w13", MessageType.Audio, null, null, null, null, media, new Transcript(Transcript.Done, "تمام", "ar"));
+        store.Turns.Add(new PendingTurn("wt:13", WaId, null, [heard], [], 0, 0));
+        await new ChatwootMirror(api, store, new Clock(Now), new Files(found: false)).SyncAsync(Ct);
+        Assert.Empty(api.Files);
+        Assert.Equal(("[🎤 رسالة صوتية]\n«تمام»", ChatwootPost.Incoming), api.Posts[^1]);
+    }
+
+    [Theory]
+    [InlineData(MessageType.Audio, "audio/mpeg", false, "audio.mp3")]
+    [InlineData(MessageType.Audio, "audio/mp4", true, "voice.m4a")]
+    [InlineData(MessageType.Audio, null, true, "voice.ogg")]
+    public void V119_the_audio_file_is_named_by_its_kind(MessageType type, string? mime, bool voice, string name)
+    {
+        var m = new IncomingMessage("w", type, null, null, null, null, new MediaRef(MediaStatus.Stored, "office-media", "k", mime, Voice: voice));
+        Assert.Equal(name, ChatwootMirror.Playable(m)?.Filename);
+    }
+
+    [Fact]
+    public void V119_pictures_papers_and_the_sensitive_bucket_never_go_as_files()
+    {
+        IncomingMessage Of(MessageType t, string bucket) => new("w", t, null, null, null, null, new MediaRef(MediaStatus.Stored, bucket, "k", "x/y"));
+        Assert.Null(ChatwootMirror.Playable(Of(MessageType.Image, "office-sensitive")));
+        Assert.Null(ChatwootMirror.Playable(Of(MessageType.Document, "office-sensitive")));
+        Assert.Null(ChatwootMirror.Playable(Of(MessageType.Audio, "office-sensitive")));
+        Assert.Null(ChatwootMirror.Playable(Of(MessageType.Video, "office-media")));
+    }
+
     private sealed class Clock(DateTimeOffset now) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => now.ToUniversalTime();
@@ -291,6 +389,8 @@ public sealed class V117ChatwootEventsTests
 
         public List<(string Name, string Type)> Files { get; } = [];
 
+        public List<string> FileWords { get; } = [];
+
         public bool Configured => true;
 
         public Task<(long ContactId, string SourceId)> FindOrCreateContactAsync(string waId, string? name, CancellationToken ct) => Task.FromResult((1L, "s"));
@@ -309,6 +409,7 @@ public sealed class V117ChatwootEventsTests
             CancellationToken ct)
         {
             Files.Add((fileName, contentType));
+            FileWords.Add(content);
             return Task.CompletedTask;
         }
 
@@ -323,7 +424,144 @@ public sealed class V117ChatwootEventsTests
         public Task<string?> LoginUrlAsync(long userId, CancellationToken ct) => throw new NotSupportedException();
 
         public string ConversationUrl(long conversationId) => $"https://chat.test/{conversationId}";
+
+        public List<(long Conversation, string Label, string Until)> Windows { get; } = [];
+
+        public Task SetWindowAsync(long conversationId, string label, string until, CancellationToken ct)
+        {
+            Windows.Add((conversationId, label, until));
+            return Task.CompletedTask;
+        }
     }
+
+    // ---------- v1.119 (TASK 22 Part A): «📩 ابعت رسالة متابعة» and the 24-hour labels ----------
+
+    private sealed class FollowUpData : IFollowUpStore
+    {
+        public Dictionary<string, DateTimeOffset> Windows { get; } = new(StringComparer.Ordinal);
+
+        public DateTimeOffset? LastSent { get; set; }
+
+        public FollowUpFacts Facts { get; set; } = new("أحمد", null, false, true, null);
+
+        public List<string> Outcomes { get; } = [];
+
+        public List<string> CallTasks { get; } = [];
+
+        public Dictionary<string, string?> Labels { get; } = new(StringComparer.Ordinal) { [WaId] = null };
+
+        public Task<IReadOnlyDictionary<string, DateTimeOffset>> WindowsAsync(IReadOnlyCollection<string> waIds, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyDictionary<string, DateTimeOffset>>(Windows.Where(w => waIds.Contains(w.Key)).ToDictionary());
+
+        public Task<DateTimeOffset?> LastSentAsync(string waId, CancellationToken ct) => Task.FromResult(LastSent);
+
+        public Task<FollowUpFacts> FactsAsync(string waId, CancellationToken ct) => Task.FromResult(Facts);
+
+        public Task RecordAsync(string waId, long conversationId, long? byUser, string outcome, string? template, string? error, CancellationToken ct)
+        {
+            Outcomes.Add(outcome);
+            if (outcome == "sent")
+            {
+                LastSent = Now;
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public Task CallTaskAsync(string waId, string key, CancellationToken ct)
+        {
+            CallTasks.Add(key);
+            return Task.CompletedTask;
+        }
+
+        public Task<IReadOnlyList<(string WaId, long ConversationId, string? Label)>> ThreadsAsync(CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<(string WaId, long ConversationId, string? Label)>>(Labels.Select(l => (l.Key, 300L, l.Value)).ToList());
+
+        public Task SaveLabelAsync(string waId, string label, CancellationToken ct)
+        {
+            Labels[waId] = label;
+            return Task.CompletedTask;
+        }
+    }
+
+    private readonly FollowUpData followUpData = new();
+
+    private FollowUps FollowUpsAt(DateTimeOffset now) =>
+        new(api, store, followUpData, new SendOutbound(gateway, new NoResults()), new StaffEvents(conversations), new Clock(now));
+
+    [Fact]
+    public async Task V119_while_he_can_still_be_answered_no_template_goes()
+    {
+        followUpData.Windows[WaId] = Now.AddHours(3);
+        Assert.Equal(FollowUps.Result.WindowOpen, await FollowUpsAt(Now).SendAsync(300, Staff, Ct));
+        Assert.Empty(gateway.Sent);
+        Assert.Contains(api.Posts, p => p.Kind == ChatwootPost.PrivateNote && p.Content.StartsWith("الشات لسه مفتوح", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task V119_after_the_24_hours_the_template_goes_with_his_name_and_what_is_open()
+    {
+        followUpData.Windows[WaId] = Now.AddHours(-5);
+        Assert.Equal(FollowUps.Result.Sent, await FollowUpsAt(Now).SendAsync(300, Staff, Ct));
+        var sent = Assert.Single(gateway.Sent);
+        Assert.Equal((ActionType.SendTemplate, FollowUpTemplate.Named, "ar"), (sent.Type, sent.TemplateName, sent.Language));
+        var values = sent.Components![0]!["parameters"]!.AsArray().Select(p => (string?)p!["text"]).ToArray();
+        Assert.Equal(["أحمد", "ميعاد الاستشارة"], values);
+        Assert.Contains(api.Posts, p => p.Kind == ChatwootPost.Outgoing && p.Content.Contains("السلام عليكم أحمد", StringComparison.Ordinal));
+        Assert.Equal(ConversationState.HumanHandoff, conversations.State!.Conversation.State); // with the office, not Hazem
+    }
+
+    [Fact]
+    public async Task V119_once_per_silence_then_again_after_he_answers()
+    {
+        followUpData.Windows[WaId] = Now.AddHours(-5);
+        await FollowUpsAt(Now).SendAsync(300, Staff, Ct);
+        Assert.Equal(FollowUps.Result.AlreadySent, await FollowUpsAt(Now.AddDays(2)).SendAsync(300, Staff, Ct));
+        Assert.Single(gateway.Sent);
+
+        // he answered the next day (the window moves past the follow-up), then went quiet again
+        followUpData.Windows[WaId] = Now.AddDays(1).AddHours(24);
+        Assert.Equal(FollowUps.Result.Sent, await FollowUpsAt(Now.AddDays(3)).SendAsync(300, Staff, Ct));
+        Assert.Equal(2, gateway.Sent.Count);
+    }
+
+    [Fact]
+    public async Task V119_a_refused_template_leaves_a_note_and_a_call_task()
+    {
+        followUpData.Windows[WaId] = Now.AddHours(-5);
+        gateway.Refuse = "TEMPLATE_NOT_APPROVED";
+        Assert.Equal(FollowUps.Result.Failed, await FollowUpsAt(Now).SendAsync(300, Staff, Ct));
+        Assert.Single(followUpData.CallTasks);
+        Assert.Contains(api.Posts, p => p.Kind == ChatwootPost.PrivateNote && p.Content.Contains("TEMPLATE_NOT_APPROVED", StringComparison.Ordinal));
+        Assert.Null(followUpData.LastSent); // not sent: the next try is allowed
+    }
+
+    [Fact]
+    public async Task V119_without_a_name_the_noname_template_carries_the_topic_alone()
+    {
+        followUpData.Windows[WaId] = Now.AddHours(-30);
+        followUpData.Facts = new(null, "مراجعة العقد", false, false, null);
+        await FollowUpsAt(Now).SendAsync(300, Staff, Ct);
+        var sent = Assert.Single(gateway.Sent);
+        Assert.Equal(FollowUpTemplate.NoName, sent.TemplateName);
+        Assert.Equal("طلب مراجعة العقد", (string?)sent.Components![0]!["parameters"]![0]!["text"]);
+    }
+
+    [Fact]
+    public async Task V119_the_labels_change_in_chatwoot_only_when_they_change()
+    {
+        followUpData.Windows[WaId] = Now.AddHours(5);
+        Assert.Equal(1, await FollowUpsAt(Now).RefreshLabelsAsync(Ct));
+        Assert.Equal(0, await FollowUpsAt(Now.AddMinutes(1)).RefreshLabelsAsync(Ct)); // still open: no call
+        Assert.Equal(1, await FollowUpsAt(Now.AddHours(4)).RefreshLabelsAsync(Ct));   // 1 h left
+        Assert.Equal(1, await FollowUpsAt(Now.AddHours(6)).RefreshLabelsAsync(Ct));   // closed
+        Assert.Equal([WindowLabel.Open, WindowLabel.Closing, WindowLabel.Closed], api.Windows.Select(w => w.Label));
+        Assert.Equal("", api.Windows[^1].Until);
+    }
+
+    [Fact]
+    public void V119_a_refused_reply_tells_the_staff_about_the_macro() =>
+        Assert.Contains("📩 ابعت رسالة متابعة", ChatwootText.NotSent("OUTSIDE_24H_WINDOW"), StringComparison.Ordinal);
 
     private sealed class Store : IChatwootStore
     {
@@ -366,6 +604,6 @@ public sealed class V117ChatwootEventsTests
         public bool Configured => true;
 
         public Task<ClientFile?> OpenAsync(ClientFileRef file, CancellationToken ct) =>
-            Task.FromResult(found ? new ClientFile(new MemoryStream([1, 2, 3]), "image/webp", 3, null) : null);
+            Task.FromResult(found ? new ClientFile(new MemoryStream([1, 2, 3]), file.MimeType ?? "image/webp", 3, null) : null);
     }
 }
