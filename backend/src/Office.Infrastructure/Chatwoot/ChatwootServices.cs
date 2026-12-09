@@ -175,20 +175,33 @@ public sealed class ChatwootApi(HttpClient http, IOptions<ChatwootOptions> optio
         }
     }
 
-    /// <summary>v1.119: the window label (the other two taken off, every other label kept) and «الرد مفتوح لحد».</summary>
-    public async Task SetWindowAsync(long conversationId, string label, string until, CancellationToken ct)
+    /// <summary>
+    /// v1.119: the window label (the other two taken off, every other label kept; null: left as it is) and the attributes
+    /// «الرد مفتوح لحد» and (v1.120) window_until_at, the moment the countdown page reads. Chatwoot's attributes call replaces
+    /// them all, so the conversation's others are read first and kept.
+    /// </summary>
+    public async Task SetWindowAsync(long conversationId, string? label, string until, string untilAt, CancellationToken ct)
     {
         var (account, _, _) = await IdsAsync(ct);
         var path = $"/api/v1/accounts/{account}/conversations/{conversationId}";
-        var now = await SendAsync(HttpMethod.Get, $"{path}/labels", O.BotToken, null, ct);
-        var labels = (now["payload"]?.AsArray() ?? []).Select(l => (string?)l).OfType<string>()
-            .Where(l => !WindowLabel.All.Contains(l, StringComparer.Ordinal)).Append(label).ToArray();
-        await SendAsync(HttpMethod.Post, $"{path}/labels", O.BotToken, new { labels }, ct);
-        await SendAsync(HttpMethod.Post, $"{path}/custom_attributes", O.BotToken,
-            new { custom_attributes = new Dictionary<string, string> { [WindowUntilAttribute] = until } }, ct);
+        if (label is not null)
+        {
+            var now = await SendAsync(HttpMethod.Get, $"{path}/labels", O.BotToken, null, ct);
+            var labels = (now["payload"]?.AsArray() ?? []).Select(l => (string?)l).OfType<string>()
+                .Where(l => !WindowLabel.All.Contains(l, StringComparer.Ordinal)).Append(label).ToArray();
+            await SendAsync(HttpMethod.Post, $"{path}/labels", O.BotToken, new { labels }, ct);
+        }
+
+        var conversation = await SendAsync(HttpMethod.Get, path, O.BotToken, null, ct);
+        var attributes = conversation["custom_attributes"] is JsonObject kept ? (JsonObject)kept.DeepClone() : new JsonObject();
+        attributes[WindowUntilAttribute] = until;
+        attributes[WindowUntilAtAttribute] = untilAt;
+        await SendAsync(HttpMethod.Post, $"{path}/custom_attributes", O.BotToken, new JsonObject { ["custom_attributes"] = attributes }, ct);
     }
 
-    /// <summary>v1.119: the conversation attribute «الرد مفتوح لحد» (infra/chatwoot/setup.rb defines it).</summary>
+    /// <summary>v1.120: the end of the window as a moment (ISO 8601), for the countdown page inside Chatwoot; not shown as a field.</summary>
+    public const string WindowUntilAtAttribute = "window_until_at";
+
     public const string WindowUntilAttribute = "window_until";
 
     public async Task<long> SystemUserIdAsync(CancellationToken ct) => (await IdsAsync(ct)).User;

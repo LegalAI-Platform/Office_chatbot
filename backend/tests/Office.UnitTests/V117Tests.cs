@@ -425,11 +425,11 @@ public sealed class V117ChatwootEventsTests
 
         public string ConversationUrl(long conversationId) => $"https://chat.test/{conversationId}";
 
-        public List<(long Conversation, string Label, string Until)> Windows { get; } = [];
+        public List<(long Conversation, string? Label, string Until, string UntilAt)> Windows { get; } = [];
 
-        public Task SetWindowAsync(long conversationId, string label, string until, CancellationToken ct)
+        public Task SetWindowAsync(long conversationId, string? label, string until, string untilAt, CancellationToken ct)
         {
-            Windows.Add((conversationId, label, until));
+            Windows.Add((conversationId, label, until, untilAt));
             return Task.CompletedTask;
         }
     }
@@ -449,6 +449,10 @@ public sealed class V117ChatwootEventsTests
         public List<string> CallTasks { get; } = [];
 
         public Dictionary<string, string?> Labels { get; } = new(StringComparer.Ordinal) { [WaId] = null };
+
+        public Dictionary<string, DateTimeOffset?> Shown { get; } = new(StringComparer.Ordinal) { [WaId] = null };
+
+        public bool OfficeHolds { get; set; }
 
         public Task<IReadOnlyDictionary<string, DateTimeOffset>> WindowsAsync(IReadOnlyCollection<string> waIds, CancellationToken ct) =>
             Task.FromResult<IReadOnlyDictionary<string, DateTimeOffset>>(Windows.Where(w => waIds.Contains(w.Key)).ToDictionary());
@@ -474,12 +478,13 @@ public sealed class V117ChatwootEventsTests
             return Task.CompletedTask;
         }
 
-        public Task<IReadOnlyList<(string WaId, long ConversationId, string? Label)>> ThreadsAsync(CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<(string WaId, long ConversationId, string? Label)>>(Labels.Select(l => (l.Key, 300L, l.Value)).ToList());
+        public Task<IReadOnlyList<WindowThread>> ThreadsAsync(CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<WindowThread>>(Labels.Select(l => new WindowThread(l.Key, 300L, l.Value, Shown[l.Key], OfficeHolds)).ToList());
 
-        public Task SaveLabelAsync(string waId, string label, CancellationToken ct)
+        public Task SaveWindowAsync(string waId, string label, DateTimeOffset? until, CancellationToken ct)
         {
             Labels[waId] = label;
+            Shown[waId] = until;
             return Task.CompletedTask;
         }
     }
@@ -558,6 +563,74 @@ public sealed class V117ChatwootEventsTests
         Assert.Equal([WindowLabel.Open, WindowLabel.Closing, WindowLabel.Closed], api.Windows.Select(w => w.Label));
         Assert.Equal("", api.Windows[^1].Until);
     }
+
+    // ---------- v1.120: the window in Chatwoot (notes where the staff type, the time always current, the countdown's moment) ----------
+
+    private List<string> Notes => [.. api.Posts.Where(p => p.Kind == ChatwootPost.PrivateNote).Select(p => p.Content)];
+
+    [Fact]
+    public async Task V120_an_office_held_chat_gets_a_note_at_each_change_never_on_its_first_label()
+    {
+        followUpData.OfficeHolds = true;
+        followUpData.Windows[WaId] = Now.AddHours(5);
+        await FollowUpsAt(Now).RefreshLabelsAsync(Ct);                 // first label: no note (no flood after a deploy)
+        Assert.Empty(Notes);
+
+        await FollowUpsAt(Now.AddHours(4)).RefreshLabelsAsync(Ct);     // 1 h left
+        Assert.StartsWith("⏳ فاضل أقل من ساعتين", Assert.Single(Notes), StringComparison.Ordinal);
+
+        await FollowUpsAt(Now.AddHours(6)).RefreshLabelsAsync(Ct);     // closed
+        Assert.StartsWith("🔒 الشات اتقفل", Notes[^1], StringComparison.Ordinal);
+        Assert.False(FollowUpTemplate.IsTrigger(Notes[^1]));             // the note never sends the template itself
+
+        followUpData.Windows[WaId] = Now.AddHours(30);                   // he wrote again
+        await FollowUpsAt(Now.AddHours(6).AddMinutes(1)).RefreshLabelsAsync(Ct);
+        Assert.StartsWith("🟢 العميل كتب، والشات مفتوح تاني لحد", Notes[^1], StringComparison.Ordinal);
+        Assert.Equal(3, Notes.Count);
+    }
+
+    [Fact]
+    public async Task V120_a_chat_hazem_holds_gets_the_labels_but_no_notes()
+    {
+        followUpData.Windows[WaId] = Now.AddHours(5);
+        await FollowUpsAt(Now).RefreshLabelsAsync(Ct);
+        await FollowUpsAt(Now.AddHours(4)).RefreshLabelsAsync(Ct);
+        await FollowUpsAt(Now.AddHours(6)).RefreshLabelsAsync(Ct);
+        Assert.Equal(3, api.Windows.Count);
+        Assert.Empty(Notes);
+    }
+
+    [Fact]
+    public async Task V120_he_writes_again_while_open_the_time_moves_and_the_label_is_left_alone()
+    {
+        followUpData.Windows[WaId] = Now.AddHours(5);
+        await FollowUpsAt(Now).RefreshLabelsAsync(Ct);
+        followUpData.Windows[WaId] = Now.AddHours(24);                   // a new message: the end moves, still green
+        Assert.Equal(1, await FollowUpsAt(Now.AddMinutes(1)).RefreshLabelsAsync(Ct));
+        var update = api.Windows[^1];
+        Assert.Null(update.Label);                                       // the labels are not touched
+        Assert.Equal(WindowLabel.When(Now.AddHours(24)), update.Until);
+        Assert.Equal(WindowLabel.UntilAt(Now.AddHours(24)), update.UntilAt);
+        Assert.Equal(0, await FollowUpsAt(Now.AddMinutes(2)).RefreshLabelsAsync(Ct)); // nothing new: no call
+    }
+
+    [Fact]
+    public void V120_the_end_is_a_date_never_today_or_tomorrow_and_a_moment_for_the_countdown()
+    {
+        var end = AvailabilityTests.At(20, 15, 35); // AvailabilityTests' day, 15:35 Cairo
+        Assert.DoesNotContain("النهارده", WindowLabel.Until(end, end.AddHours(-1)), StringComparison.Ordinal);
+        Assert.DoesNotContain("بكرة", WindowLabel.Until(end, end.AddHours(-20)), StringComparison.Ordinal);
+        Assert.EndsWith("3:35 م", WindowLabel.Until(end, end.AddHours(-1)), StringComparison.Ordinal);
+        Assert.Equal(end.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture), WindowLabel.UntilAt(end));
+        Assert.Equal("", WindowLabel.UntilAt(null));
+        Assert.Equal("", WindowLabel.Until(end, end.AddMinutes(1)));     // closed: «الرد مفتوح لحد» is empty
+    }
+
+    [Theory]
+    [InlineData(null, WindowLabel.Closing)]
+    [InlineData(WindowLabel.Open, WindowLabel.Open)]
+    [InlineData(WindowLabel.Closed, WindowLabel.Closed)]
+    public void V120_no_note_without_a_change(string? before, string now) => Assert.Null(WindowNote.For(before, now, Now.AddHours(1)));
 
     [Fact]
     public void V119_a_refused_reply_tells_the_staff_about_the_macro() =>

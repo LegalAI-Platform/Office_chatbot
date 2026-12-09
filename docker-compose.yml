@@ -480,6 +480,8 @@ services:
     volumes:
       - chatwoot_storage:/app/storage # as x-chatwoot's (a service's own list replaces it)
       - ./infra/chatwoot/labels.sh:/office/labels.sh:ro
+      # v1.120: the countdown of WhatsApp's 24 hours, a Dashboard App tab in each conversation (/hazem/window.html, setup.rb)
+      - ./infra/chatwoot/apps:/app/public/hazem:ro
     depends_on:
       chatwoot-init:
         condition: service_completed_successfully
