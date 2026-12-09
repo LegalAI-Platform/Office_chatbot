@@ -1070,6 +1070,12 @@ public sealed class HazemResponder(
         /// <summary>v1.75: an answer given before was corrected this turn (said back first): its question is asked plainly, never «علشان نكمّل».</summary>
         private bool urfCorrected;
 
+        /// <summary>v1.119: the paper of the wife's past (<see cref="UrfCase.Paper"/>) as the case was when the turn began.</summary>
+        private readonly string? urfPaperBefore = UrfCase.Paper(urfOpen?.FirstOrDefault()?.WifePast);
+
+        /// <summary>v1.119: urf_bring_paper was said in this reply.</summary>
+        private bool urfPaperSaid;
+
         /// <summary>TASK 10: the written service to open an order for (B-16.1), once the flow is done.</summary>
         public ServiceKind? ServiceToOpen { get; private set; }
 
@@ -1859,6 +1865,16 @@ public sealed class HazemResponder(
         private void AfterUrf(UrfNext next)
         {
             var c = Urf!;
+
+            // v1.119 (the owner: «لو هي مطلقة أو أرملة… لازم يكون في وثيقة… تجيبها المكتب… في كده تنبيه»): when this turn made her
+            // divorced, khul'd or a widow (an answer, words in her first message, or a correction to another past), she hears at
+            // once which paper to bring to the office on the day, before the next question or the offer. Once per change.
+            if (next is UrfNext.Ask or UrfNext.Book && !urfPaperSaid && c.IsMarriage
+                && UrfCase.Paper(c.WifePast) is { } paper && paper != urfPaperBefore)
+            {
+                plan.Say(TextKeys.UrfBringPaper, Fill: new Dictionary<string, string> { ["paper"] = paper });
+                urfPaperSaid = true;
+            }
 
             // v1.89 (the v1.88 replay: «بكام؟» then «منا قولتلك اول جوازه» reached the office): after an answer to what he asked
             // in this same reply, the question waiting comes back as it is, never counted as sent again (the reply is not the
@@ -3485,7 +3501,12 @@ public sealed class HazemResponder(
                     if (Urf is { State: UrfCase.Booked } u && u.AppointmentId == a.Id)
                     {
                         // B-11 (1.15): now the documents (an image before the receipt would have been taken as the receipt).
-                        plan.Say(TextKeys.UrfSendDocuments, Fill: new Dictionary<string, string> { ["documents"] = u.Documents() });
+                        // v1.119: the paper of the wife's past is never asked for here; it is brought to the office on the day.
+                        plan.Say(TextKeys.UrfSendDocuments, Fill: new Dictionary<string, string> { ["documents"] = u.ToSend() });
+                        if (UrfCase.Paper(u.WifePast) is { } paper)
+                        {
+                            plan.Say(TextKeys.UrfPaperAtOffice, Fill: new Dictionary<string, string> { ["paper"] = paper });
+                        }
                     }
 
                     break;

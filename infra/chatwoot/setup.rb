@@ -7,7 +7,8 @@
 #   - a Platform App (CHATWOOT_PLATFORM_TOKEN): .NET creates, disables and re-roles staff accounts;
 #   - the API inbox «واتساب (حازم)»: no WhatsApp, no Meta. Its webhook calls the api on chatwoot_net,
 #     signed with CHATWOOT_WEBHOOK_TOKEN (X-Chatwoot-Signature). Auto-assignment off: the office assigns;
-#   - Chatwoot's first-run page closed: otherwise anyone who opens Chatwoot could make a super admin.
+#   - Chatwoot's first-run page closed: otherwise anyone who opens Chatwoot could make a super admin;
+#   - v1.119: the 24-hour labels, the attribute «الرد مفتوح لحد» and the macro «📩 ابعت رسالة متابعة».
 # Prints one JSON line with the ids; never a token.
 require 'json'
 require 'securerandom'
@@ -51,6 +52,23 @@ ActiveRecord::Base.transaction do
     inbox = Inbox.create!(account: account, name: inbox_name, channel: channel)
   end
   inbox.update!(enable_auto_assignment: false) if inbox.enable_auto_assignment
+
+  # v1.119 (TASK 22): WhatsApp's 24 hours, shown to the staff. The three labels the api keeps on each conversation (Chatwoot
+  # takes letters, digits and «-» only), the attribute «الرد مفتوح لحد», and the macro «📩 ابعت رسالة متابعة»: it writes that
+  # private note, and the api sends the follow-up template (Office.Application.Chatwoot.FollowUps).
+  { 'الرد-مفتوح' => '#2E9E5B', 'باقي-أقل-من-ساعتين' => '#E3A008', 'محتاج-رسالة-متابعة' => '#D0342C' }.each do |title, color|
+    label = account.labels.find_by(title: title) || account.labels.new(title: title)
+    label.update!(color: color, show_on_sidebar: true, description: 'نافذة واتساب (24 ساعة)')
+  end
+  CustomAttributeDefinition.find_or_create_by!(account: account, attribute_key: 'window_until',
+                                               attribute_model: 'conversation_attribute') do |d|
+    d.attribute_display_name = 'الرد مفتوح لحد'
+    d.attribute_display_type = 'text'
+  end
+  follow_up = Macro.find_by(account: account, name: '📩 ابعت رسالة متابعة') ||
+              Macro.new(account: account, name: '📩 ابعت رسالة متابعة', created_by: hazem)
+  follow_up.update!(visibility: :global, updated_by: hazem,
+                    actions: [{ 'action_name' => 'add_private_note', 'action_params' => ['📩 ابعت رسالة متابعة'] }])
 
   ::Redis::Alfred.delete(::Redis::Alfred::CHATWOOT_INSTALLATION_ONBOARDING)
 

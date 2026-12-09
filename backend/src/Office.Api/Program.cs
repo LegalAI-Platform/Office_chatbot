@@ -43,6 +43,7 @@ builder.Services.AddProblemDetails();
 builder.Services.AddHealthChecks().AddCheck<HazemSchemaHealthCheck>("hazem-schema", tags: ["ready"]);
 builder.Services.AddPanelAuth(builder.Configuration, builder.Environment); // TASK 07a: the panel (/api/panel)
 builder.Services.AddHostedService<Office.Infrastructure.Chatwoot.ChatwootWorker>(); // TASK 07b: turns into Chatwoot
+builder.Services.AddHostedService<Office.Infrastructure.Chatwoot.WindowLabelsWorker>(); // v1.119 (TASK 22): the 24-hour labels
 builder.Services.AddHostedService<Office.Infrastructure.Panel.AlertWorker>(); // TASK 07c: overdue tasks and alerts
 builder.Services.AddHostedService<Office.Infrastructure.Booking.CalendarWorker>(); // TASK 08: the lawyer's Google Calendar
 

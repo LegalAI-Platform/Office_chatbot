@@ -225,6 +225,8 @@ public static class TextKeys
     public const string BookingStepAgain = "booking_step_again";            // v1.47 (B-32): the booking step waiting, again
     public const string UrfChooseSlot = "urf_choose_slot";                  // the price, the documents and the free times
     public const string UrfSendDocuments = "urf_send_documents";            // after the receipt
+    public const string UrfBringPaper = "urf_bring_paper";                  // v1.119: «تمام 🙏 يوم الميعاد لازم تجيبوا معاكم المكتب {{paper}}.»
+    public const string UrfPaperAtOffice = "urf_paper_at_office";           // v1.119: after urf_send_documents, the paper not to send
     public const string UrfDocumentsReceived = "urf_documents_received";
     public const string UrfRejected = "urf_rejected";                       // the worker after the lawyer's refusal
     public const string BtnUrfFirst = "btn_urf_first";

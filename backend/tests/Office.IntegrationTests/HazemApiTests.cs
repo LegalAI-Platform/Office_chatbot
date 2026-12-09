@@ -324,6 +324,41 @@ public sealed class HazemApiTests(TestDatabase db) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task V119_the_api_reads_only_when_each_window_ends_and_still_no_whatsapp_table()
+    {
+        const string asked = "201000000991", other = "201000000992"; // made-up numbers
+        var last = DateTimeOffset.UtcNow.AddHours(-3);
+        await using (var app = new NpgsqlConnection(db.AppConnectionString))
+        {
+            await app.OpenAsync(Ct);
+            await using var ins = new NpgsqlCommand("""
+                INSERT INTO app.wa_contact_windows (wa_id, last_inbound_at) VALUES (@a, @t), (@b, @t)
+                ON CONFLICT (wa_id) DO UPDATE SET last_inbound_at = EXCLUDED.last_inbound_at
+                """, app);
+            ins.Parameters.AddWithValue("a", asked);
+            ins.Parameters.AddWithValue("b", other);
+            ins.Parameters.AddWithValue("t", last);
+            await ins.ExecuteNonQueryAsync(Ct);
+        }
+
+        await using var c = new NpgsqlConnection(db.ApiConnectionString);
+        await c.OpenAsync(Ct);
+        await using (var fn = new NpgsqlCommand("SELECT wa_id, until FROM app.wa_window_until(@ids)", c))
+        {
+            fn.Parameters.AddWithValue("ids", new[] { asked });
+            await using var r = await fn.ExecuteReaderAsync(Ct);
+            Assert.True(await r.ReadAsync(Ct));
+            Assert.Equal(asked, r.GetString(0));
+            Assert.Equal(last.AddHours(24).ToUnixTimeSeconds(), new DateTimeOffset(r.GetDateTime(1), TimeSpan.Zero).ToUnixTimeSeconds());
+            Assert.False(await r.ReadAsync(Ct)); // only the numbers asked
+        }
+
+        await using var table = new NpgsqlCommand("SELECT count(*) FROM app.wa_contact_windows", c);
+        var ex = await Assert.ThrowsAsync<PostgresException>(() => table.ExecuteScalarAsync(Ct));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, ex.SqlState);
+    }
+
+    [Fact]
     public async Task Ready_check_is_healthy_when_the_schema_exists()
     {
         using var client = _factory.CreateClient();

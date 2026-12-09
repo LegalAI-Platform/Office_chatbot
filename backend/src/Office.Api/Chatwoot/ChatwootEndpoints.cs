@@ -22,7 +22,7 @@ public static class ChatwootEndpoints
 
     public static void MapChatwoot(this IEndpointRouteBuilder app)
     {
-        app.MapPost("/chatwoot/webhook", async (HttpContext ctx, ChatwootEvents events, IOptions<ChatwootOptions> options,
+        app.MapPost("/chatwoot/webhook", async (HttpContext ctx, ChatwootEvents events, FollowUps followUps, IOptions<ChatwootOptions> options,
             TimeProvider clock, ILoggerFactory loggers, IHostApplicationLifetime lifetime) =>
         {
             using var reader = new StreamReader(ctx.Request.Body, Encoding.UTF8);
@@ -52,6 +52,13 @@ public static class ChatwootEndpoints
             else if (kind is "conversation_status_changed" or "conversation_resolved" && (string?)e["status"] == "resolved")
             {
                 result = await events.ResolvedAsync((long)e["id"]!, ct);
+            }
+            else if (kind == "message_created" && IsFollowUpNote(e))
+            {
+                // v1.119 (TASK 22): the macro «📩 ابعت رسالة متابعة» writes it as a private note (or a person types it)
+                var sent = await followUps.SendAsync((long)e["conversation"]!["id"]!, (long?)e["sender"]?["id"], ct);
+                log.LogInformation("Chatwoot follow-up {Id}: {Result}", (long?)e["conversation"]?["id"], sent);
+                return Results.Ok();
             }
             else
             {
@@ -114,6 +121,26 @@ public static class ChatwootEndpoints
         .AddEndpointFilter<MustChangePasswordFilter>()
         .AddEndpointFilter<TwoFactorRequiredFilter>()
         .RequireAuthorization(PanelAuth.Policy(Permissions.AccountSelf));
+
+        // v1.119 (TASK 22 2.3): until when a free reply can reach the task's client (WhatsApp's 24 hours), for the counter on the
+        // task's page. Only for a task the person may see; the time only, never the number.
+        app.MapGet("/api/panel/chatwoot/window", async (Guid taskId, HttpContext ctx, PanelTasks tasks, IFollowUpStore windows,
+            CancellationToken ct) =>
+        {
+            var task = await tasks.GetAsync(ctx.CurrentUser().AsViewer(), taskId, ct);
+            if (task.Outcome != PanelOutcome.Ok)
+            {
+                return Results.NotFound(new { error = "not_found" });
+            }
+
+            var wa = task.Value!.Task.WaId;
+            var until = (await windows.WindowsAsync([wa], ct)).TryGetValue(wa, out var u) ? u : (DateTimeOffset?)null;
+            return Results.Ok(new { until });
+        })
+        .AddEndpointFilter<NoStoreFilter>()
+        .AddEndpointFilter<MustChangePasswordFilter>()
+        .AddEndpointFilter<TwoFactorRequiredFilter>()
+        .RequireAuthorization(PanelAuth.Policy(Permissions.AccountSelf));
     }
 
     /// <summary>A person's public reply: not Hazem's copy (checked later), not a private note, not the client.</summary>
@@ -122,6 +149,13 @@ public static class ChatwootEndpoints
         && e["private"]?.GetValue<bool>() != true
         && ((string?)e["sender"]?["type"])?.Equals("user", StringComparison.OrdinalIgnoreCase) == true
         && e["conversation"]?["id"] is not null;
+
+    /// <summary>v1.119: a person's private note that asks for the follow-up template (never Hazem's own notes: they are not a user's).</summary>
+    public static bool IsFollowUpNote(JsonObject e) =>
+        e["private"]?.GetValue<bool>() == true
+        && ((string?)e["sender"]?["type"])?.Equals("user", StringComparison.OrdinalIgnoreCase) == true
+        && e["conversation"]?["id"] is not null
+        && FollowUpTemplate.IsTrigger((string?)e["content"]);
 
     /// <summary>X-Chatwoot-Signature = sha256=HMAC(secret, "{X-Chatwoot-Timestamp}.{body}"), and recent.</summary>
     public static bool Signed(HttpRequest request, string body, string secret, DateTimeOffset now)

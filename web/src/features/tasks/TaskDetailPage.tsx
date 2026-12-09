@@ -13,6 +13,7 @@ import { Icon, type IconName } from "../../shared/ui/Icon";
 import { Avatar, Button, Chip, ErrorState, Loading } from "../../shared/ui/ui";
 import { useAssign, useStaff, useTask, useTaskAction, type TaskAction } from "./api";
 import { isUrgent } from "./TasksPage";
+import { WindowCounter } from "./WindowCounter";
 
 /** One task as «liquid glass»: who and what at the top, the client's own words as big quotes, the buttons in one card on the side. */
 export function TaskDetailPage() {
@@ -280,6 +281,7 @@ function Actions({ task }: { task: TaskDetail }) {
       ) : null}
 
       <div className="grid gap-1 border-t border-line/70 pt-3">
+        <WindowCounter taskId={task.id} />
         <Button aria-describedby="chatwoot-note" busy={chat.busy} className="w-full" onClick={async () => {
           setChat({ busy: true });
           setChat({ busy: false, error: await openChatwoot(task.id) });
