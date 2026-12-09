@@ -257,6 +257,14 @@ in the same turn (a timeout is not asked again). Anthropic gets the same prompt 
 Keys: `HAZEM_OPENAI_API_KEY`, `HAZEM_ANTHROPIC_API_KEY`; models: `OPENAI_MODEL`, `ANTHROPIC_MODEL` (default `claude-opus-5-5`).
 Measure one provider with `classify-eval --provider anthropic` (no fallback inside the eval).
 
+**2026-12-09: Claude through OpenRouter.** The Anthropic key expired on 2026-11-29 and the Console's identity check failed, so
+the owner («انا عايزك تشتغل بClaude O بس») runs the same Claude Opus 5.5 through OpenRouter: `ANTHROPIC_BASE_URL=https://openrouter.ai/api`,
+an OpenRouter key in `HAZEM_ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL=anthropic/claude-opus-5.5`. OpenRouter takes the Anthropic Messages
+requests as they are (the `anyOf` schema, the cache, effort), checked by hand on the server. The OpenAI path through OpenRouter
+with a Claude model does **not** work: its schema (an enum under `["string","null"]`) is refused by Claude, so that path keeps an
+OpenAI model (e.g. `openai/gpt-4.1-mini`, 6/6 on a sample) as the fallback. `AiModels` reads `anthropic/claude-…` as Claude
+(the writer and reviewer) and prices it as Anthropic's.
+
 | Provider / model | Samples | Intent | Scope | Service | Matter | Sender role | Info topic | Latency | Cost / 1000 turns |
 |---|---|---|---|---|---|---|---|---|---|
 | **Anthropic `claude-opus-5-5`** | set 251 | **98.0%** | 99.6% | 100% | 100% | 100% | 100% | 2.2 s | ~$4 (cached prompt) |

@@ -122,7 +122,7 @@ public sealed class AnthropicReplyWriter(IOptions<HazemOptions> options, TimePro
     public async Task<WriterOutcome> WriteAsync(WriteRequest request, HazemSettings settings, CancellationToken ct)
     {
         var o = options.Value;
-        var model = settings.Get(Conversational.ModelKey) is { Length: > 0 } m && m.StartsWith("claude", StringComparison.Ordinal) ? m : o.AnthropicModel;
+        var model = settings.Get(Conversational.ModelKey) is { Length: > 0 } m && Office.Application.Costs.AiModels.IsClaude(m) ? m : o.AnthropicModel;
         var started = clock.GetTimestamp();
         WriterOutcome Done(string? reply, string? failure, int? input = null, int? output = null) =>
             new(reply, failure, model, WriterPrompt.PromptVersion, (int)clock.GetElapsedTime(started).TotalMilliseconds, input, output);
@@ -138,7 +138,7 @@ public sealed class AnthropicReplyWriter(IOptions<HazemOptions> options, TimePro
         {
             if (_client is null || _clientKey != o.AnthropicApiKey)
             {
-                _client = new AnthropicClient { ApiKey = o.AnthropicApiKey, MaxRetries = 0 };
+                _client = new AnthropicClient { ApiKey = o.AnthropicApiKey, MaxRetries = 0, BaseUrl = o.AnthropicBaseUrl };
                 _clientKey = o.AnthropicApiKey;
             }
 
@@ -186,7 +186,7 @@ public sealed class OpenAiReplyWriter(IHttpClientFactory http, IOptions<HazemOpt
     public async Task<WriterOutcome> WriteAsync(WriteRequest request, HazemSettings settings, CancellationToken ct)
     {
         var o = options.Value;
-        var model = settings.Get(Conversational.ModelKey) is { Length: > 0 } m && !m.StartsWith("claude", StringComparison.Ordinal) ? m : o.OpenAiModel;
+        var model = settings.Get(Conversational.ModelKey) is { Length: > 0 } m && !Office.Application.Costs.AiModels.IsClaude(m) ? m : o.OpenAiModel;
         var started = clock.GetTimestamp();
         WriterOutcome Done(string? reply, string? failure, int? input = null, int? output = null) =>
             new(reply, failure, model, WriterPrompt.PromptVersion, (int)clock.GetElapsedTime(started).TotalMilliseconds, input, output);

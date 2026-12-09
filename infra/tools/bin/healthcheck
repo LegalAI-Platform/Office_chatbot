@@ -156,8 +156,9 @@ check "office_api cannot read wa_media or wa_turns" \
   expect_fail psql_as office_api "$OFFICE_API_PASSWORD" office -c 'SELECT 1 FROM app.wa_media UNION ALL SELECT 1 FROM app.wa_turns LIMIT 1'
 check "office_readonly cannot claim turns or media" \
   sql_equals office "SELECT (has_function_privilege('office_readonly', 'app.wa_turns_claim(int, text[])', 'EXECUTE') OR has_function_privilege('office_readonly', 'app.wa_media_claim(int, text[])', 'EXECUTE'))::text" "false"
-check "real Meta and OpenAI URLs, turn_stale_seconds = 300 (test values never left behind)" \
-  sql_equals office "SELECT string_agg(key || '=' || value, ',' ORDER BY key) FROM app.settings WHERE key IN ('whatsapp.graph_base_url', 'ai.openai_base_url', 'whatsapp.turn_stale_seconds') OR key LIKE 'e2e.backup.%'" "ai.openai_base_url=https://api.openai.com/v1,whatsapp.graph_base_url=https://graph.facebook.com,whatsapp.turn_stale_seconds=300"
+# 2026-12-09: voice notes may be transcribed through OpenRouter (the same /audio/transcriptions), never through a test stub
+check "real Meta and OpenAI (or OpenRouter) URLs, turn_stale_seconds = 300 (test values never left behind)" \
+  sql_equals office "SELECT string_agg(key || '=' || CASE WHEN key = 'ai.openai_base_url' AND value = 'https://openrouter.ai/api/v1' THEN 'https://api.openai.com/v1' ELSE value END, ',' ORDER BY key) FROM app.settings WHERE key IN ('whatsapp.graph_base_url', 'ai.openai_base_url', 'whatsapp.turn_stale_seconds') OR key LIKE 'e2e.backup.%'" "ai.openai_base_url=https://api.openai.com/v1,whatsapp.graph_base_url=https://graph.facebook.com,whatsapp.turn_stale_seconds=300"
 check "no turn stuck in processing for more than 10 minutes" \
   sql_equals office "SELECT count(*) FROM app.wa_turns WHERE status = 'processing' AND claimed_at < now() - interval '10 minutes'" "0"
 check "no download stuck for more than 10 minutes" \
@@ -181,8 +182,10 @@ check "office_readonly can read the TASK 04 tables but not write them" \
   sql_equals office "SELECT (has_table_privilege('office_readonly', 'hazem.persons', 'SELECT') AND has_table_privilege('office_readonly', 'hazem.classifications', 'SELECT') AND NOT has_table_privilege('office_readonly', 'hazem.persons', 'INSERT'))::text" "true"
 check "responder = hazem (echo only inside hazem-e2e)" \
   sql_equals office "SELECT value FROM hazem.settings WHERE key = 'responder'" "hazem"
-check "classifier on the real OpenAI URL (OPENAI_BASE_URL empty or the default)" \
-  bash -c '[[ -z "${OPENAI_BASE_URL:-}" || "$OPENAI_BASE_URL" == "https://api.openai.com/v1" ]]'
+check "classifier on the real OpenAI URL (OPENAI_BASE_URL empty, the default, or OpenRouter)" \
+  bash -c '[[ -z "${OPENAI_BASE_URL:-}" || "$OPENAI_BASE_URL" == "https://api.openai.com/v1" || "$OPENAI_BASE_URL" == "https://openrouter.ai/api/v1" ]]'
+check "Claude on Anthropic or OpenRouter (ANTHROPIC_BASE_URL empty, the default, or OpenRouter)" \
+  bash -c '[[ -z "${ANTHROPIC_BASE_URL:-}" || "$ANTHROPIC_BASE_URL" == "https://api.anthropic.com" || "$ANTHROPIC_BASE_URL" == "https://openrouter.ai/api" ]]'
 check "no AI test stub left behind (ai.stub_enabled = false, ai.stub_base_url empty)" \
   sql_equals office "SELECT string_agg(key || '=' || value, ',' ORDER BY key) FROM hazem.settings WHERE key IN ('ai.stub_enabled', 'ai.stub_base_url')" "ai.stub_base_url=,ai.stub_enabled=false"
 check "no active approved text has an unfilled office placeholder ({{OFFICE_ADDRESS}}, [..]; system slots like {{media}} are filled by Hazem)" \

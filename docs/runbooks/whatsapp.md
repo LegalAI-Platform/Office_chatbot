@@ -84,6 +84,11 @@ The turn still reaches the API, without text. The original audio stays in `offic
    → Save (owner only, docs/meta-setup.md 3.4). If the credential did not exist before, run `n8n-import` once.
 2. Model problems: `ai.transcription_model` in `app.settings`.
 3. Notes that already failed are not transcribed again automatically.
+4. **Through OpenRouter (2026-12-09):** OpenRouter answers the same `/audio/transcriptions`. Set `app.settings`
+   `ai.openai_base_url = https://openrouter.ai/api/v1` and `ai.transcription_model = openai/gpt-4o-mini-transcribe`, and put
+   `Bearer <the OpenRouter key>` in the `openai-transcription` credential (owner only). Checked on the server: `whisper-1` wrote
+   «اشتركوا في القناة» for a second of silence (a known Whisper habit in Arabic); `gpt-4o-mini-transcribe` wrote nothing, as it
+   should. The healthcheck takes OpenRouter's URL as a production value.
 
 ## Test stub vs real services (TASK 03)
 

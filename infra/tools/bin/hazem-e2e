@@ -1136,7 +1136,7 @@ SQL
 
   check-restored)
     assert_eq "settings back to normal: dry run off, stale 300, real Graph and OpenAI URLs, no backups left" \
-      "$(q "SELECT string_agg(key || '=' || value, ',' ORDER BY key) FROM app.settings WHERE key IN ('whatsapp.dry_run','whatsapp.turn_stale_seconds','whatsapp.graph_base_url','ai.openai_base_url') OR key LIKE 'e2e.backup.%'")" \
+      "$(q "SELECT string_agg(key || '=' || CASE WHEN key = 'ai.openai_base_url' AND value = 'https://openrouter.ai/api/v1' THEN 'https://api.openai.com/v1' ELSE value END, ',' ORDER BY key) FROM app.settings WHERE key IN ('whatsapp.dry_run','whatsapp.turn_stale_seconds','whatsapp.graph_base_url','ai.openai_base_url') OR key LIKE 'e2e.backup.%'")" \
       "ai.openai_base_url=https://api.openai.com/v1,whatsapp.dry_run=false,whatsapp.graph_base_url=https://graph.facebook.com,whatsapp.turn_stale_seconds=300"
     assert_eq "Hazem settings back: responder hazem, AI stub off, no backups left" \
       "$(q "SELECT string_agg(key || '=' || value, ',' ORDER BY key) FROM hazem.settings WHERE key IN ('responder','ai.stub_enabled','ai.stub_base_url','echo.enabled') OR key LIKE 'e2e.backup.%'")" \

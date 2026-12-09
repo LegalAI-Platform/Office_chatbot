@@ -289,6 +289,7 @@ services:
       Hazem__OpenAiBaseUrl: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
       Hazem__AnthropicApiKey: ${HAZEM_ANTHROPIC_API_KEY:-}
       Hazem__AnthropicModel: ${ANTHROPIC_MODEL:-claude-opus-5-5}
+      Hazem__AnthropicBaseUrl: ${ANTHROPIC_BASE_URL:-https://api.anthropic.com} # Anthropic, or OpenRouter (https://openrouter.ai/api)
       # v1.9 (T-23): sign-up, e-mail codes and the authenticator. Without PANEL_SECRET_KEY and
       # SMTP_HOST/SMTP_FROM the sign-up page says it is not available; sign-in still works.
       Panel__SecretKey: ${PANEL_SECRET_KEY:-}

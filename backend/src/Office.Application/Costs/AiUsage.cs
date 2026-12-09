@@ -49,9 +49,10 @@ public static class AiPrices
         ("claude-haiku-5-5", new(0.10m, 0.50m, 0.01m, 0.125m)),
     ];
 
-    /// <summary>The cost in USD, or null when the model has no known price.</summary>
+    /// <summary>The cost in USD, or null when the model has no known price. OpenRouter's names read as Anthropic's (AiModels).</summary>
     public static decimal? Cost(string model, TokenUsage t)
     {
+        model = AiModels.Canonical(model);
         foreach (var (id, p) in Prices.OrderByDescending(x => x.Model.Length))
         {
             if (model.StartsWith(id, StringComparison.Ordinal))
@@ -62,4 +63,18 @@ public static class AiPrices
 
         return null;
     }
+}
+
+/// <summary>
+/// 2026-12-09 (Claude through OpenRouter): a Claude model is named «claude-opus-5-5» by Anthropic and «anthropic/claude-opus-5.5» by
+/// OpenRouter. Both are Claude (the writer and the reviewer pick the Anthropic path for them), and both have Anthropic's price.
+/// </summary>
+public static class AiModels
+{
+    public static bool IsClaude(string? model) =>
+        model is not null && (model.StartsWith("claude", StringComparison.Ordinal) || model.StartsWith("anthropic/claude", StringComparison.Ordinal));
+
+    /// <summary>«anthropic/claude-opus-5.5» → «claude-opus-5-5»; any other name as it is.</summary>
+    public static string Canonical(string model) =>
+        model.StartsWith("anthropic/", StringComparison.Ordinal) ? model["anthropic/".Length..].Replace('.', '-') : model;
 }
