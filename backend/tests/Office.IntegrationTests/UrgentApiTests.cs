@@ -20,7 +20,7 @@ public sealed class UrgentApiTests(TestDatabase db) : IAsyncLifetime
     private const string Client = "201000000113";
     private const string Lawyer = "201000000201";
     private const string Manager = "201000000202";
-    private static readonly DateTimeOffset Wednesday12 = new(2026, 11, 18, 12, 0, 0, TimeSpan.FromHours(2));
+    private static readonly DateTimeOffset Wednesday12 = TestWeek.At(18, 12);
     private readonly MutableClock _clock = new(Wednesday12.ToUniversalTime());
     private ApiFactory _factory = null!;
     private HttpClient _n8n = null!;
