@@ -42,6 +42,13 @@ public sealed class HazemOptions
     public string AnthropicModel { get; set; } = DefaultAnthropicModel;
 
     /// <summary>
+    /// ANTHROPIC_BASE_URL (2026-12-09, the owner: «انا عايزك تشتغل بClaude O بس»): where the Anthropic path sends its requests.
+    /// Anthropic's own by default; OpenRouter (https://openrouter.ai/api) takes the same Messages requests, schema and cache
+    /// included, with its own key in HAZEM_ANTHROPIC_API_KEY and its model names (ANTHROPIC_MODEL=anthropic/claude-opus-5.5).
+    /// </summary>
+    public string AnthropicBaseUrl { get; set; } = DefaultAnthropicBaseUrl;
+
+    /// <summary>
     /// GOOGLE_SERVICE_ACCOUNT_JSON (TASK 08, P2): the Google Cloud service account's key file, as
     /// base64. Entered by the owner only; may be empty (booking then offers no times).
     /// </summary>
@@ -50,6 +57,7 @@ public sealed class HazemOptions
     public const string DefaultOpenAiModel = "gpt-4.1-mini";
     public const string DefaultOpenAiBaseUrl = "https://api.openai.com/v1";
     public const string DefaultAnthropicModel = "claude-opus-5-5";
+    public const string DefaultAnthropicBaseUrl = "https://api.anthropic.com";
 }
 
 public sealed class HazemOptionsValidator : IValidateOptions<HazemOptions>
@@ -80,6 +88,11 @@ public sealed class HazemOptionsValidator : IValidateOptions<HazemOptions>
         if (!Uri.TryCreate(o.OpenAiBaseUrl, UriKind.Absolute, out var ai) || ai.Scheme is not ("http" or "https"))
         {
             errors.Add("Hazem:OpenAiBaseUrl (OPENAI_BASE_URL) must be an absolute http(s) URL.");
+        }
+
+        if (!Uri.TryCreate(o.AnthropicBaseUrl, UriKind.Absolute, out var claude) || claude.Scheme is not ("http" or "https"))
+        {
+            errors.Add("Hazem:AnthropicBaseUrl (ANTHROPIC_BASE_URL) must be an absolute http(s) URL.");
         }
 
         if (string.IsNullOrWhiteSpace(o.AnthropicModel))

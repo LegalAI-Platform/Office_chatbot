@@ -184,7 +184,7 @@ nightly job includes the backup.
 **Linux (cron):**
 
 ```bash
-0 3 * * * /path/to/repo/scripts/linux/nightly.sh >> /var/log/office-nightly.log 2>&1
+0 3 * * * /bin/bash /path/to/repo/scripts/linux/nightly.sh >> /var/log/office-nightly.log 2>&1
 ```
 
 The dumps and the files manifests are kept 30 days; a file deleted from the office stays in the backup 30 days.
