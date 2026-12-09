@@ -18,8 +18,8 @@ public sealed class Task11ApiTests(TestDatabase db) : IAsyncLifetime
 {
     private const string Client = "201000000094";
     private const string Password = "a long test password 1";
-    private static readonly DateTimeOffset Now = new(2026, 11, 19, 12, 0, 0, TimeSpan.FromHours(2));
-    private static readonly string Tomorrow12 = "bk:s:mo:" + new DateTimeOffset(2026, 11, 20, 12, 0, 0, TimeSpan.FromHours(2)).ToUnixTimeSeconds();
+    private static readonly DateTimeOffset Now = TestWeek.At(19, 12);
+    private static readonly string Tomorrow12 = "bk:s:mo:" + TestWeek.At(20, 12).ToUnixTimeSeconds();
     private ApiFactory _factory = null!;
     private HttpClient _n8n = null!;
     private int _n;
@@ -312,7 +312,7 @@ public sealed class Task11ApiTests(TestDatabase db) : IAsyncLifetime
         await Press(UrfAnswer.Id(UrfStep.WifePast, "first"));
         await Press(UrfAnswer.Id(UrfStep.Guardian, "brother"));
         await Press(UrfAnswer.Id(UrfStep.Witnesses, "own"));
-        await Press("bk:s:mw:" + new DateTimeOffset(2026, 11, 20, 12, 0, 0, TimeSpan.FromHours(2)).ToUnixTimeSeconds());
+        await Press("bk:s:mw:" + TestWeek.At(20, 12).ToUnixTimeSeconds());
         var lawyer = await SignIn("saad", Permissions.Lawyer);
         var id = await db.ScalarAsync<Guid>("SELECT id FROM hazem.urf_cases");
         Assert.Equal(HttpStatusCode.Conflict, (await lawyer.PostAsJsonAsync($"/api/panel/urf/{id}/review", new { decision = "approved" }, Ct)).StatusCode);

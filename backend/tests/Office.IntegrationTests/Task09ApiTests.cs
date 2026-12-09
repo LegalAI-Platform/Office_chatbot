@@ -19,8 +19,8 @@ public sealed class Task09ApiTests(TestDatabase db) : IAsyncLifetime
 {
     private const string Client = "201000000092";
     private const string Password = "a long test password 1";
-    private static readonly DateTimeOffset Now = new(2026, 11, 19, 12, 0, 0, TimeSpan.FromHours(2));
-    private static readonly string Tomorrow12 = "bk:s:pv:" + new DateTimeOffset(2026, 11, 20, 12, 0, 0, TimeSpan.FromHours(2)).ToUnixTimeSeconds();
+    private static readonly DateTimeOffset Now = TestWeek.At(19, 12);
+    private static readonly string Tomorrow12 = "bk:s:pv:" + TestWeek.At(20, 12).ToUnixTimeSeconds();
     private ApiFactory _factory = null!;
     private HttpClient _n8n = null!;
     private int _n;
@@ -248,9 +248,9 @@ public sealed class Task09ApiTests(TestDatabase db) : IAsyncLifetime
 
         // The time is free again: somebody else may hold it.
         await db.ExecAsync("INSERT INTO hazem.persons (id, wa_id) VALUES ('00000000-0000-0000-0000-0000000009b1', '201000000901')");
-        Assert.Equal("held", await db.ScalarAsync<string>("""
+        Assert.Equal("held", await db.ScalarAsync<string>($"""
             SELECT hazem.book_appointment(gen_random_uuid(), '00000000-0000-0000-0000-0000000009b1', NULL, 'consultation_phone_video',
-              '2026-11-20 12:00+02', '2026-11-20 12:15+02', 500, 't-other', 10, NULL, now() + interval '2 hours')->>'status'
+              '{TestWeek.Sql(20, 12)}', '{TestWeek.Sql(20, 12, 15)}', 500, 't-other', 10, NULL, now() + interval '2 hours')->>'status'
             """));
     }
 
@@ -261,7 +261,7 @@ public sealed class Task09ApiTests(TestDatabase db) : IAsyncLifetime
         var id = await HeldTomorrow();
         var e = await Assert.ThrowsAsync<PostgresException>(() => db.ExecAsync($"""
             INSERT INTO hazem.appointments (id, person_id, service, starts_at, ends_at, amount, booked_turn_id, state, calendar_state, hold_until)
-            SELECT gen_random_uuid(), person_id, 'consultation_office', '2026-11-25 12:00+02', '2026-11-25 12:30+02', 1000, 't-second',
+            SELECT gen_random_uuid(), person_id, 'consultation_office', '{TestWeek.Sql(25, 12)}', '{TestWeek.Sql(25, 12, 30)}', 1000, 't-second',
                    'pending_payment', 'wait', now() + interval '1 hour' FROM hazem.appointments WHERE id = '{id}'
             """));
         Assert.Equal(PostgresErrorCodes.UniqueViolation, e.SqlState);
@@ -273,7 +273,7 @@ public sealed class Task09ApiTests(TestDatabase db) : IAsyncLifetime
         await BookingOn();
         await HeldTomorrow();
         await Receipt(sha: "same");
-        await Press("bk:s:of:" + new DateTimeOffset(2026, 11, 21, 12, 0, 0, TimeSpan.FromHours(2)).ToUnixTimeSeconds());
+        await Press("bk:s:of:" + TestWeek.At(21, 12).ToUnixTimeSeconds());
         await Receipt(sha: "same");
         Assert.Equal("consultation_office|confirmed|duplicate_suspected", await db.ScalarAsync<string>("""
             SELECT a.service || '|' || a.state || '|' || p.state FROM hazem.appointments a JOIN hazem.payments p ON p.appointment_id = a.id
@@ -287,10 +287,10 @@ public sealed class Task09ApiTests(TestDatabase db) : IAsyncLifetime
         await BookingOn();
         await HeldTomorrow();
         await Receipt(sha: "first");
-        await Press("bk:s:of:" + new DateTimeOffset(2026, 11, 21, 12, 0, 0, TimeSpan.FromHours(2)).ToUnixTimeSeconds());
+        await Press("bk:s:of:" + TestWeek.At(21, 12).ToUnixTimeSeconds());
         await Receipt(sha: "second");
-        await db.ExecAsync("""
-            UPDATE hazem.payments p SET proof_at = CASE WHEN a.service = 'consultation_office' THEN '2026-11-19 11:00+02'::timestamptz ELSE '2026-11-19 09:00+02'::timestamptz END
+        await db.ExecAsync($"""
+            UPDATE hazem.payments p SET proof_at = CASE WHEN a.service = 'consultation_office' THEN '{TestWeek.Sql(19, 11)}'::timestamptz ELSE '{TestWeek.Sql(19, 9)}'::timestamptz END
               FROM hazem.appointments a WHERE a.id = p.appointment_id
             """);
         var staff = await SignIn("yasmin", Permissions.Staff, "ياسمين");
@@ -334,7 +334,7 @@ public sealed class Task09ApiTests(TestDatabase db) : IAsyncLifetime
             new { state = "verified", received = 500 }, Ct)).StatusCode);
         Assert.Equal(0, await Notices()); // the same «تمام» again tells nothing
         Assert.Equal("استلمت الصورة ✅", (string?)(await Receipt(sha: "r2")).Single()!["text"]); // and a new image is not «waiting» again
-        Assert.Equal("facetime", (string?)(await staff.GetFromJsonAsync<JsonArray>("/api/panel/booking/appointments?from=2026-11-20&to=2026-11-20", Ct))!
+        Assert.Equal("facetime", (string?)(await staff.GetFromJsonAsync<JsonArray>($"/api/panel/booking/appointments?from={TestWeek.Iso(20)}&to={TestWeek.Iso(20)}", Ct))!
             .Single()!["call_app"]);
     }
 
@@ -351,7 +351,7 @@ public sealed class Task09ApiTests(TestDatabase db) : IAsyncLifetime
         await Say("السلام عليكم");
         await Say("محمد أحمد علي حسن");
         Assert.Equal("bk:v:gm", (string?)(await Press("bk:m:pv")).Single()!["interactive"]!["choices"]![3]!["id"]); // Meet, with its link (v1.49: the fourth, as a list)
-        await Press("bk:s:of:" + new DateTimeOffset(2026, 11, 20, 12, 0, 0, TimeSpan.FromHours(2)).ToUnixTimeSeconds());
+        await Press("bk:s:of:" + TestWeek.At(20, 12).ToUnixTimeSeconds());
         var id = await db.ScalarAsync<Guid>("SELECT id FROM hazem.appointments WHERE state = 'pending_payment' AND call_app IS NULL");
         await Receipt();
 
@@ -441,9 +441,9 @@ public sealed class Task09ApiTests(TestDatabase db) : IAsyncLifetime
         Assert.Equal(HttpStatusCode.NoContent, (await staff.PostAsJsonAsync($"/api/panel/payments/{id}/review", new { state = "not_received" }, Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await staff.PostAsync($"/api/panel/booking/appointments/{id}/cancel", null, Ct)).StatusCode);
 
-        var next = "bk:s:pv:" + new DateTimeOffset(2026, 11, 22, 12, 0, 0, TimeSpan.FromHours(2)).ToUnixTimeSeconds();
+        var next = "bk:s:pv:" + TestWeek.At(22, 12).ToUnixTimeSeconds();
         Assert.StartsWith("⏳", (string?)(await Press(next)).Single()!["text"]); // held again, waiting for a real transfer
-        Assert.Equal("pending_payment", await db.ScalarAsync<string>("SELECT state FROM hazem.appointments WHERE starts_at = '2026-11-22 12:00+02'"));
+        Assert.Equal("pending_payment", await db.ScalarAsync<string>($"SELECT state FROM hazem.appointments WHERE starts_at = '{TestWeek.Sql(22, 12)}'"));
     }
 
     [Fact]
@@ -454,7 +454,7 @@ public sealed class Task09ApiTests(TestDatabase db) : IAsyncLifetime
         await Receipt();
         var staff = await SignIn("yasmin", Permissions.Staff, "ياسمين");
         Assert.Equal(HttpStatusCode.OK, (await staff.PostAsync($"/api/panel/booking/appointments/{paid}/cancel", null, Ct)).StatusCode);
-        await Press("bk:s:pv:" + new DateTimeOffset(2026, 11, 22, 12, 0, 0, TimeSpan.FromHours(2)).ToUnixTimeSeconds()); // the receipt moves here
+        await Press("bk:s:pv:" + TestWeek.At(22, 12).ToUnixTimeSeconds()); // the receipt moves here
 
         var reply = await Press($"bk:f:{paid:N}"); // the old «استرداد كامل» row
         Assert.DoesNotContain(reply, a => ((string?)a!["text"] ?? "").Contains("بطلب الاسترداد", StringComparison.Ordinal));
@@ -470,7 +470,7 @@ public sealed class Task09ApiTests(TestDatabase db) : IAsyncLifetime
         await Receipt();
         var staff = await SignIn("yasmin", Permissions.Staff, "ياسمين");
         await staff.PostAsJsonAsync($"/api/panel/payments/{id}/review", new { state = "verified", received = 600 }, Ct);
-        await db.ExecAsync("UPDATE hazem.payments SET proof_at = '2026-11-19 11:30+02'");
+        await db.ExecAsync($"UPDATE hazem.payments SET proof_at = '{TestWeek.Sql(19, 11, 30)}'");
         await Press($"bk:c:{id:N}");
         Assert.Equal("refund_requested|600|client_within_24h", await db.ScalarAsync<string>(
             "SELECT state || '|' || refund_due || '|' || refund_reason FROM hazem.payments"));
@@ -481,7 +481,7 @@ public sealed class Task09ApiTests(TestDatabase db) : IAsyncLifetime
     {
         await BookingOn();
         var first = await HeldTomorrow();
-        var second = "bk:s:pv:" + new DateTimeOffset(2026, 11, 22, 12, 0, 0, TimeSpan.FromHours(2)).ToUnixTimeSeconds();
+        var second = "bk:s:pv:" + TestWeek.At(22, 12).ToUnixTimeSeconds();
         await Press(second); // replaces the first
         var replaced = await db.ScalarAsync<Guid>("SELECT id FROM hazem.appointments WHERE state = 'pending_payment'");
         await Press($"bk:c:{replaced:N}");
@@ -527,7 +527,7 @@ public sealed class Task09ApiTests(TestDatabase db) : IAsyncLifetime
         await BookingOn();
         var id = await HeldTomorrow();
         await Receipt();
-        await db.ExecAsync("UPDATE hazem.payments SET proof_at = '2026-11-19 11:30+02'"); // the app's clock; the database's now() is real
+        await db.ExecAsync($"UPDATE hazem.payments SET proof_at = '{TestWeek.Sql(19, 11, 30)}'"); // the app's clock; the database's now() is real
         var reply = (await Press($"bk:c:{id:N}")).Single()!;
         Assert.StartsWith("تم إلغاء الحجز. وبما إن الإلغاء خلال 24 ساعة", (string?)reply["text"]);
         Assert.Equal("cancelled_by_client|refund_requested|500|client_within_24h", await db.ScalarAsync<string>("""
@@ -550,19 +550,19 @@ public sealed class Task09ApiTests(TestDatabase db) : IAsyncLifetime
         Assert.StartsWith("نعتذر لحضرتك، المستشار عنده ظرف في ميعاد بكرة الساعة 12:00 م", (string?)unpaid["text"]);
         Assert.DoesNotContain(unpaid["interactive"]!["choices"]!.AsArray(), r => ((string?)r!["id"])!.StartsWith("bk:f:", StringComparison.Ordinal));
 
-        var second = "bk:s:pv:" + new DateTimeOffset(2026, 11, 22, 12, 0, 0, TimeSpan.FromHours(2)).ToUnixTimeSeconds();
+        var second = "bk:s:pv:" + TestWeek.At(22, 12).ToUnixTimeSeconds();
         await Press(second);
         await Receipt();
         var paid = await db.ScalarAsync<Guid>("SELECT id FROM hazem.appointments WHERE state = 'confirmed'");
         Assert.Equal(HttpStatusCode.OK, (await staff.PostAsync($"/api/panel/booking/appointments/{paid}/cancel", null, Ct)).StatusCode);
         await Notices();
 
-        var third = "bk:s:pv:" + new DateTimeOffset(2026, 11, 23, 12, 0, 0, TimeSpan.FromHours(2)).ToUnixTimeSeconds();
+        var third = "bk:s:pv:" + TestWeek.At(23, 12).ToUnixTimeSeconds();
         Assert.StartsWith("وصلت صورة التحويل ✅", (string?)(await Press(third)).Single()!["text"]); // the receipt he sent pays for it
-        Assert.Equal("confirmed|proof_received|1", await db.ScalarAsync<string>("""
+        Assert.Equal("confirmed|proof_received|1", await db.ScalarAsync<string>($"""
             SELECT a.state || '|' || p.state || '|' || (SELECT count(*) FROM hazem.payment_receipts)
               FROM hazem.appointments a JOIN hazem.payments p ON p.appointment_id = a.id
-             WHERE a.starts_at = '2026-11-23 12:00+02'
+             WHERE a.starts_at = '{TestWeek.Sql(23, 12)}'
             """));
     }
 }
