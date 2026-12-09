@@ -121,6 +121,10 @@ while read -r m; do
   jq -r '.objects[].sha' "$work/m.json" >> "$work/named.txt"
 done < "$work/manifests.keys"
 sort -u -o "$work/named.txt" "$work/named.txt"
+# have.txt was sorted when listed, but tonight's new copies were appended to its end: sort it again, or comm reads the
+# two lists out of order and names the files it just copied as unnamed, and they are deleted (2026-11/12: the backup
+# copied N files and deleted the same N every night; the restore drill found 5 of 168).
+sort -u -o "$work/have.txt" "$work/have.txt"
 pruned=0
 for sha in $(comm -23 "$work/have.txt" "$work/named.txt"); do
   s3_as backup s3api delete-object --bucket "$BUCKET_BACKUPS" --key "files/objects/$kid/$sha.enc" >/dev/null

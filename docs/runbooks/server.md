@@ -105,8 +105,11 @@ addresses as on the PC (stop the PC's own stack first, or its ports are taken).
 
 ```bash
 crontab -e     # as office
-0 3 * * * /opt/office/scripts/linux/nightly.sh >> /home/office/nightly.log 2>&1
+0 3 * * * /bin/bash /opt/office/scripts/linux/nightly.sh >> /home/office/nightly.log 2>&1
 ```
+
+Through `/bin/bash`: the scripts are not executable in git, so cron calling the file itself fails every night with
+`Permission denied` (the new server, 2026-12-01 → 12-09). After setting it, check `tail ~/nightly.log` the next morning.
 
 ## 9. The office's domain (a fixed link, and the panel for the staff)
 
