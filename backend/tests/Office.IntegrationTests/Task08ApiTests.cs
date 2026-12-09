@@ -18,7 +18,7 @@ public sealed class Task08ApiTests(TestDatabase db) : IAsyncLifetime
 {
     private const string Client = "201000000091";
     private const string Password = "a long test password 1";
-    private static readonly DateTimeOffset Now = new(2026, 11, 19, 12, 0, 0, TimeSpan.FromHours(2));
+    private static readonly DateTimeOffset Now = TestWeek.At(19, 12);
     private ApiFactory _factory = null!;
     private HttpClient _n8n = null!;
     private int _n;
@@ -229,18 +229,18 @@ public sealed class Task08ApiTests(TestDatabase db) : IAsyncLifetime
     {
         await BookingOn();
         await UpToTheOffer();
-        await Press("bk:s:pv:" + new DateTimeOffset(2026, 11, 20, 12, 0, 0, TimeSpan.FromHours(2)).ToUnixTimeSeconds());
+        await Press("bk:s:pv:" + TestWeek.At(20, 12).ToUnixTimeSeconds());
         await Receipt(); // paid: the office's cancellation offers the refund (B-22)
         var staff = await SignIn("yasmin", Permissions.Staff, "ياسمين");
 
-        var refused = await staff.PostAsJsonAsync("/api/panel/booking/exceptions", new { day = "2026-11-20", kind = "closed_day", reason = "جلسة" }, Ct);
+        var refused = await staff.PostAsJsonAsync("/api/panel/booking/exceptions", new { day = TestWeek.Iso(20), kind = "closed_day", reason = "جلسة" }, Ct);
         Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
         var listed = (await refused.Content.ReadFromJsonAsync<JsonNode>(Ct))!["appointments"]!.AsArray();
         Assert.Equal("محمد أحمد علي حسن", (string?)Assert.Single(listed)!["name"]);
         Assert.Equal("confirmed", await db.ScalarAsync<string>("SELECT state FROM hazem.appointments"));
 
         var sends = _factory.N8n.Requests.Count;
-        var done = await staff.PostAsJsonAsync("/api/panel/booking/exceptions", new { day = "2026-11-20", kind = "closed_day", confirm = true }, Ct);
+        var done = await staff.PostAsJsonAsync("/api/panel/booking/exceptions", new { day = TestWeek.Iso(20), kind = "closed_day", confirm = true }, Ct);
         Assert.Equal(HttpStatusCode.OK, done.StatusCode);
         Assert.Equal(1, (int)(await done.Content.ReadFromJsonAsync<JsonNode>(Ct))!["cancelled"]!);
         // Its event was never made (the worker had not run yet): nothing to remove from the calendar.
@@ -255,12 +255,12 @@ public sealed class Task08ApiTests(TestDatabase db) : IAsyncLifetime
         Assert.StartsWith("bk:f:", (string?)rows[^1]!["id"]); // «استرداد كامل»
         Assert.DoesNotContain(rows, r => ((string?)r!["title"])!.StartsWith("بكرة", StringComparison.Ordinal)); // the 20th is closed
 
-        var preview = await staff.GetFromJsonAsync<JsonNode>("/api/panel/booking/preview?day=2026-11-20&service=pv", Ct);
+        var preview = await staff.GetFromJsonAsync<JsonNode>($"/api/panel/booking/preview?day={TestWeek.Iso(20)}&service=pv", Ct);
         Assert.Equal(("ok", 0), ((string?)preview!["calendar"], preview["slots"]!.AsArray().Count));
 
         Assert.Equal(HttpStatusCode.OK, (await staff.PostAsJsonAsync("/api/panel/booking/undo", new { confirm = false }, Ct)).StatusCode);
         Assert.Equal(0L, await db.ScalarAsync<long>("SELECT count(*) FROM hazem.booking_exceptions"));
-        preview = await staff.GetFromJsonAsync<JsonNode>("/api/panel/booking/preview?day=2026-11-20&service=pv", Ct);
+        preview = await staff.GetFromJsonAsync<JsonNode>($"/api/panel/booking/preview?day={TestWeek.Iso(20)}&service=pv", Ct);
         Assert.Equal(56, preview!["slots"]!.AsArray().Count); // 10:00–24:00 every 15 minutes, open again
         Assert.Equal("booking.exception_add|booking.undo", await db.ScalarAsync<string>(
             "SELECT string_agg(action, '|' ORDER BY id) FROM hazem.panel_audit WHERE action LIKE 'booking.%'"));
@@ -276,7 +276,7 @@ public sealed class Task08ApiTests(TestDatabase db) : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, (await staff.PutAsJsonAsync("/api/panel/booking/week", new { days = Week(720) }, Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await staff.PutAsJsonAsync("/api/panel/booking/week", new { days = Week(1440) }, Ct)).StatusCode);
         await UpToTheOffer();
-        await Press("bk:s:pv:" + new DateTimeOffset(2026, 11, 21, 21, 0, 0, TimeSpan.FromHours(2)).ToUnixTimeSeconds()); // in the new evening hours
+        await Press("bk:s:pv:" + TestWeek.At(21, 21).ToUnixTimeSeconds()); // in the new evening hours
         Assert.Equal("pending_payment", await db.ScalarAsync<string>("SELECT state FROM hazem.appointments")); // a hold counts too
 
         var asked = await staff.PostAsJsonAsync("/api/panel/booking/undo", new { confirm = false }, Ct);
@@ -296,7 +296,7 @@ public sealed class Task08ApiTests(TestDatabase db) : IAsyncLifetime
     {
         await BookingOn();
         await UpToTheOffer();
-        await Press("bk:s:pv:" + new DateTimeOffset(2026, 11, 20, 12, 0, 0, TimeSpan.FromHours(2)).ToUnixTimeSeconds());
+        await Press("bk:s:pv:" + TestWeek.At(20, 12).ToUnixTimeSeconds());
         await db.ExecAsync("UPDATE hazem.settings SET value = 'false' WHERE key = 'booking.enabled'");
         var staff = await SignIn("yasmin", Permissions.Staff, "ياسمين");
         var id = await db.ScalarAsync<Guid>("SELECT id FROM hazem.appointments");
@@ -314,7 +314,7 @@ public sealed class Task08ApiTests(TestDatabase db) : IAsyncLifetime
         // v1.111 (the owner: «لما انا لغيت الحجز من هنا في بانتظار اجرائك تشالش ليه» … «Yes, add it»)
         await BookingOn();
         await UpToTheOffer();
-        await Press("bk:s:pv:" + new DateTimeOffset(2026, 11, 20, 12, 0, 0, TimeSpan.FromHours(2)).ToUnixTimeSeconds());
+        await Press("bk:s:pv:" + TestWeek.At(20, 12).ToUnixTimeSeconds());
         await Receipt();
         // what the booking's workers make for it alone (keyed by its id), and two that are the office's work all the same
         await db.ExecAsync("""
@@ -389,7 +389,7 @@ public sealed class Task08ApiTests(TestDatabase db) : IAsyncLifetime
         var refused = await staff.PutAsJsonAsync("/api/panel/booking/settings", moved, Ct);
         Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
         Assert.Equal("calendar_id_forbidden", (string?)(await refused.Content.ReadFromJsonAsync<JsonNode>(Ct))!["error"]);
-        var preview = await staff.GetFromJsonAsync<JsonNode>("/api/panel/booking/preview?day=2026-11-21&service=pv", Ct);
+        var preview = await staff.GetFromJsonAsync<JsonNode>($"/api/panel/booking/preview?day={TestWeek.Iso(21)}&service=pv", Ct);
         Assert.Equal(["18:00", "18:30", "19:00", "19:30"], preview!["slots"]!.AsArray()
             .Select(s => TimeZoneInfo.ConvertTime(DateTimeOffset.Parse((string)s!), Office.Domain.Tasks.OfficeHours.Cairo).ToString("HH:mm")));
     }
@@ -424,7 +424,7 @@ public sealed class Task08ApiTests(TestDatabase db) : IAsyncLifetime
         Assert.Equal((600, 1200), ((int)saved["office_start_minute"]!, (int)saved["office_end_minute"]!));
 
         async Task<List<string>> Times(string service) =>
-            (await staff.GetFromJsonAsync<JsonNode>($"/api/panel/booking/preview?day=2026-11-20&service={service}", Ct))!["slots"]!.AsArray()
+            (await staff.GetFromJsonAsync<JsonNode>($"/api/panel/booking/preview?day={TestWeek.Iso(20)}&service={service}", Ct))!["slots"]!.AsArray()
             .Select(s => TimeZoneInfo.ConvertTime(DateTimeOffset.Parse((string)s!), Office.Domain.Tasks.OfficeHours.Cairo).ToString("HH:mm"))
             .ToList();
 
@@ -502,20 +502,20 @@ public sealed class Task08ApiTests(TestDatabase db) : IAsyncLifetime
     {
         var staff = await SignIn("yasmin", Permissions.Staff, "ياسمين");
         // yesterday is behind us: the panel cannot close it any more, so it goes in by hand
-        await db.ExecAsync("INSERT INTO hazem.booking_exceptions (day, kind) VALUES ('2026-11-18', 'closed_day')");
+        await db.ExecAsync($"INSERT INTO hazem.booking_exceptions (day, kind) VALUES ('{TestWeek.Iso(18)}', 'closed_day')");
         foreach (var body in new object[]
         {
             new { day = "2028-11-01", kind = "closed_day", reason = "سفر" }, // far ahead: no month limits the list
-            new { day = "2026-11-19", kind = "closed_hours", start = 900, end = 960 },
-            new { day = "2026-11-25", kind = "custom_hours", start = 600, end = 900 }, // other hours, not a closed time
-            new { day = "2026-11-19", kind = "closed_hours", start = 600, end = 660 },
+            new { day = TestWeek.Iso(19), kind = "closed_hours", start = 900, end = 960 },
+            new { day = TestWeek.Iso(25), kind = "custom_hours", start = 600, end = 900 }, // other hours, not a closed time
+            new { day = TestWeek.Iso(19), kind = "closed_hours", start = 600, end = 660 },
         })
         {
             Assert.Equal(HttpStatusCode.OK, (await staff.PostAsJsonAsync("/api/panel/booking/exceptions", body, Ct)).StatusCode);
         }
 
         var closed = (await staff.GetFromJsonAsync<JsonArray>("/api/panel/booking/closed", Ct))!;
-        Assert.Equal(["2026-11-19 closed_hours 600", "2026-11-19 closed_hours 900", "2028-11-01 closed_day "],
+        Assert.Equal([$"{TestWeek.Iso(19)} closed_hours 600", $"{TestWeek.Iso(19)} closed_hours 900", "2028-11-01 closed_day "],
             closed.Select(e => $"{(string?)e!["day"]} {(string?)e["kind"]} {(int?)e["start"]}").ToArray());
         Assert.Equal(("سفر", "yasmin"), ((string?)closed[2]!["reason"], (string?)closed[2]!["by"]));
     }

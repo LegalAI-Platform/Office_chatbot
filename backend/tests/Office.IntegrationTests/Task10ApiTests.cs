@@ -17,7 +17,7 @@ public sealed class Task10ApiTests(TestDatabase db) : IAsyncLifetime
 {
     private const string Client = "201000000093";
     private const string Password = "a long test password 1";
-    private static readonly DateTimeOffset Now = new(2026, 11, 19, 12, 0, 0, TimeSpan.FromHours(2));
+    private static readonly DateTimeOffset Now = TestWeek.At(19, 12);
     private ApiFactory _factory = null!;
     private HttpClient _n8n = null!;
     private int _n;
@@ -140,7 +140,7 @@ public sealed class Task10ApiTests(TestDatabase db) : IAsyncLifetime
 
         var staff = await SignIn("yasmin", Permissions.Staff, "ياسمين");
         Assert.Single((await staff.GetFromJsonAsync<JsonArray>("/api/panel/services", Ct))!);
-        var price = new { price = 2500, exception = false, due_on = "2026-11-25", delivery = "file" };
+        var price = new { price = 2500, exception = false, due_on = TestWeek.Iso(25), delivery = "file" };
         Assert.Equal(HttpStatusCode.Forbidden, (await staff.PostAsJsonAsync($"/api/panel/services/{id}/price", price, Ct)).StatusCode); // owner: b
 
         var lawyer = await SignIn("saad", Permissions.Lawyer);
@@ -201,7 +201,7 @@ public sealed class Task10ApiTests(TestDatabase db) : IAsyncLifetime
         await ServicesOn();
         var id = await OrderWithDocuments();
         var lawyer = await SignIn("saad", Permissions.Lawyer);
-        await lawyer.PostAsJsonAsync($"/api/panel/services/{id}/price", new { price = 1500, exception = false, due_on = "2026-11-25", delivery = "call" }, Ct);
+        await lawyer.PostAsJsonAsync($"/api/panel/services/{id}/price", new { price = 1500, exception = false, due_on = TestWeek.Iso(25), delivery = "call" }, Ct);
         await Notices();
         await db.ExecAsync("UPDATE hazem.service_orders SET price_until = now() + interval '20 hours'");
         var sends = _factory.N8n.Requests.Count;
@@ -223,7 +223,7 @@ public sealed class Task10ApiTests(TestDatabase db) : IAsyncLifetime
         await ServicesOn();
         var id = await OrderWithDocuments();
         var lawyer = await SignIn("saad", Permissions.Lawyer);
-        await lawyer.PostAsJsonAsync($"/api/panel/services/{id}/price", new { price = 1500, exception = false, due_on = "2026-11-25", delivery = "call" }, Ct);
+        await lawyer.PostAsJsonAsync($"/api/panel/services/{id}/price", new { price = 1500, exception = false, due_on = TestWeek.Iso(25), delivery = "call" }, Ct);
         await Turn(File("image", "image/jpeg", "r1"));
         Assert.Equal(HttpStatusCode.NoContent, (await lawyer.PostAsync($"/api/panel/services/{id}/close", null, Ct)).StatusCode);
         Assert.Equal("closed|proof_received|0", await db.ScalarAsync<string>("""
@@ -245,7 +245,7 @@ public sealed class Task10ApiTests(TestDatabase db) : IAsyncLifetime
         await ServicesOn();
         var id = await OrderWithDocuments();
         var lawyer = await SignIn("saad", Permissions.Lawyer);
-        await lawyer.PostAsJsonAsync($"/api/panel/services/{id}/price", new { price = 1500, exception = false, due_on = "2026-11-25", delivery = "call" }, Ct);
+        await lawyer.PostAsJsonAsync($"/api/panel/services/{id}/price", new { price = 1500, exception = false, due_on = TestWeek.Iso(25), delivery = "call" }, Ct);
         await Turn(File("image", "image/jpeg", "r1"));
         await lawyer.PostAsJsonAsync($"/api/panel/payments/{id}/review", new { state = "verified", received = 1500 }, Ct);
         await Notices(); // «المستشار بدأ»
@@ -273,7 +273,7 @@ public sealed class Task10ApiTests(TestDatabase db) : IAsyncLifetime
         await ServicesOn();
         var id = await OrderWithDocuments();
         var lawyer = await SignIn("saad", Permissions.Lawyer);
-        await lawyer.PostAsJsonAsync($"/api/panel/services/{id}/price", new { price = 2000, exception = false, due_on = "2026-11-25", delivery = "file" }, Ct);
+        await lawyer.PostAsJsonAsync($"/api/panel/services/{id}/price", new { price = 2000, exception = false, due_on = TestWeek.Iso(25), delivery = "file" }, Ct);
         await Turn(File("image", "image/jpeg", "r1"));
         await lawyer.PostAsJsonAsync($"/api/panel/payments/{id}/review", new { state = "partial", received = 500 }, Ct);
         await db.ExecAsync("UPDATE hazem.service_orders SET price_until = now() - interval '1 minute'");
@@ -297,13 +297,13 @@ public sealed class Task10ApiTests(TestDatabase db) : IAsyncLifetime
         await ServicesOn();
         await Say("السلام عليكم");
         await Say("محمد أحمد علي حسن");
-        var appointment = await db.ScalarAsync<Guid>("""
+        var appointment = await db.ScalarAsync<Guid>($"""
             INSERT INTO hazem.appointments (id, person_id, service, starts_at, ends_at, amount, booked_turn_id, state, calendar_state)
-            SELECT gen_random_uuid(), id, 'consultation_phone_video', '2026-11-18 12:00+02', '2026-11-18 12:15+02', 500, 't-done', 'completed', 'synced'
+            SELECT gen_random_uuid(), id, 'consultation_phone_video', '{TestWeek.Sql(18, 12)}', '{TestWeek.Sql(18, 12, 15)}', 500, 't-done', 'completed', 'synced'
               FROM hazem.persons RETURNING id
             """);
         var staff = await SignIn("yasmin", Permissions.Staff, "ياسمين");
-        var body = new { due_on = "2026-11-26", delivery = "file" };
+        var body = new { due_on = TestWeek.Iso(26), delivery = "file" };
         Assert.Equal(HttpStatusCode.Forbidden, (await staff.PostAsJsonAsync($"/api/panel/booking/appointments/{appointment}/opinion", body, Ct)).StatusCode);
         var manager = await SignIn("boss", Permissions.Manager);
         Assert.Equal(HttpStatusCode.NoContent, (await manager.PostAsJsonAsync($"/api/panel/booking/appointments/{appointment}/opinion", body, Ct)).StatusCode);
