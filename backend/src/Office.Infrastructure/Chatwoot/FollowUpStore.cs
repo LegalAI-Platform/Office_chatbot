@@ -15,6 +15,8 @@ namespace Office.Infrastructure.Chatwoot;
 /// <summary>DECISIONS v1.119 (TASK 22): the follow-up's records, the clients' windows (app.wa_window_until) and the labels shown.</summary>
 public sealed class FollowUpStore(HazemDbContext db, BookingStore booking, TimeProvider clock) : IFollowUpStore
 {
+    // The rows are read by the context's snake_case names (wa_id, conversation_id …), as ChatwootStore reads its own: a PascalCase
+    // alias is not found («The required column 'conversation_id' was not present», the labels worker on 2026-12-09).
     private sealed record WindowRow(string WaId, DateTimeOffset Until);
 
     private sealed record FactsRow(string? OfficeName, string? Name, bool FullName, string? ServiceKind, bool Urf, bool Appointment);
@@ -27,7 +29,7 @@ public sealed class FollowUpStore(HazemDbContext db, BookingStore booking, TimeP
         foreach (var chunk in waIds.Distinct().Chunk(500))
         {
             var rows = await db.Database.SqlQuery<WindowRow>($"""
-                SELECT wa_id AS "WaId", until AS "Until" FROM app.wa_window_until({chunk})
+                SELECT wa_id, until FROM app.wa_window_until({chunk})
                 """).ToListAsync(ct);
             foreach (var r in rows)
             {
@@ -50,14 +52,14 @@ public sealed class FollowUpStore(HazemDbContext db, BookingStore booking, TimeP
     public async Task<FollowUpFacts> FactsAsync(string waId, CancellationToken ct)
     {
         var row = await db.Database.SqlQuery<FactsRow>($"""
-            SELECT p.office_name AS "OfficeName", p.name_normalized AS "Name", COALESCE(p.full_name_provided, false) AS "FullName",
+            SELECT p.office_name, p.name_normalized AS name, COALESCE(p.full_name_provided, false) AS full_name,
                    (SELECT o.kind FROM hazem.service_orders o WHERE o.person_id = p.id AND o.state NOT IN ('delivered', 'closed')
-                     ORDER BY o.created_at DESC LIMIT 1) AS "ServiceKind",
+                     ORDER BY o.created_at DESC LIMIT 1) AS service_kind,
                    EXISTS (SELECT 1 FROM hazem.urf_cases u WHERE u.person_id = p.id
-                            AND u.state IN ('collecting', 'documents_pending', 'booked')) AS "Urf",
+                            AND u.state IN ('collecting', 'documents_pending', 'booked')) AS urf,
                    EXISTS (SELECT 1 FROM hazem.appointments a WHERE a.person_id = p.id
                             AND a.state IN ({AppointmentInfo.PendingPayment}, {AppointmentInfo.Confirmed})
-                            AND a.ends_at > now() - interval '7 days') AS "Appointment"
+                            AND a.ends_at > now() - interval '7 days') AS appointment
               FROM hazem.persons p WHERE p.wa_id = {waId}
             """).FirstOrDefaultAsync(ct);
         if (row is null)
@@ -89,7 +91,7 @@ public sealed class FollowUpStore(HazemDbContext db, BookingStore booking, TimeP
 
     public async Task<IReadOnlyList<(string WaId, long ConversationId, string? Label)>> ThreadsAsync(CancellationToken ct) =>
         (await db.Database.SqlQuery<ThreadRow>($"""
-            SELECT wa_id AS "WaId", conversation_id AS "ConversationId", window_label AS "WindowLabel" FROM hazem.chatwoot_threads
+            SELECT wa_id, conversation_id, window_label FROM hazem.chatwoot_threads
             """).ToListAsync(ct)).Select(r => (r.WaId, r.ConversationId, r.WindowLabel)).ToList();
 
     public Task SaveLabelAsync(string waId, string label, CancellationToken ct) =>

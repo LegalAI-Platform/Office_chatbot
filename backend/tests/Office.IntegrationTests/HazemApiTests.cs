@@ -359,6 +359,64 @@ public sealed class HazemApiTests(TestDatabase db) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task V119_the_follow_up_store_reads_the_real_tables()
+    {
+        // 2026-12-09: the labels worker failed every minute on the server («The required column 'conversation_id' was not
+        // present»): its queries were tested with fakes only. Here every read and write of the store runs on the real schema.
+        const string wa = "201000000992", other = "201000000993"; // made-up numbers
+        var last = DateTimeOffset.UtcNow.AddHours(-3);
+        await using (var app = new NpgsqlConnection(db.AppConnectionString))
+        {
+            await app.OpenAsync(Ct);
+            await using var ins = new NpgsqlCommand("""
+                INSERT INTO app.wa_contact_windows (wa_id, last_inbound_at) VALUES (@a, @t)
+                ON CONFLICT (wa_id) DO UPDATE SET last_inbound_at = EXCLUDED.last_inbound_at
+                """, app);
+            ins.Parameters.AddWithValue("a", wa);
+            ins.Parameters.AddWithValue("t", last);
+            await ins.ExecuteNonQueryAsync(Ct);
+        }
+
+        await db.ExecAsync($"""
+            DELETE FROM hazem.follow_ups WHERE wa_id IN ('{wa}', '{other}');
+            DELETE FROM hazem.chatwoot_threads WHERE wa_id IN ('{wa}', '{other}');
+            DELETE FROM hazem.persons WHERE wa_id IN ('{wa}', '{other}');
+            INSERT INTO hazem.persons (id, wa_id, name_normalized, full_name_provided) VALUES (gen_random_uuid(), '{wa}', 'أحمد محمد علي', true);
+            INSERT INTO hazem.chatwoot_threads (wa_id, contact_id, source_id, conversation_id) VALUES ('{wa}', 1, 's-992', 992), ('{other}', 1, 's-993', 993);
+            """);
+        try
+        {
+            using var scope = _factory.Services.CreateScope();
+            var store = scope.ServiceProvider.GetRequiredService<Office.Application.Chatwoot.IFollowUpStore>();
+
+            var windows = await store.WindowsAsync([wa, other], Ct);
+            Assert.Equal(last.AddHours(24).ToUnixTimeSeconds(), Assert.Single(windows, w => w.Key == wa).Value.ToUnixTimeSeconds());
+            Assert.False(windows.ContainsKey(other)); // never wrote
+
+            var threads = await store.ThreadsAsync(Ct);
+            Assert.Contains((wa, 992L, (string?)null), threads);
+            await store.SaveLabelAsync(wa, Office.Application.Chatwoot.WindowLabel.Open, Ct);
+            Assert.Contains((wa, 992L, (string?)Office.Application.Chatwoot.WindowLabel.Open), await store.ThreadsAsync(Ct));
+
+            var facts = await store.FactsAsync(wa, Ct);
+            Assert.Equal(("أحمد", Office.Application.Chatwoot.FollowUpFacts.Fallback), (facts.Name, facts.Topic()));
+            Assert.Null((await store.FactsAsync(other, Ct)).Name);
+
+            Assert.Null(await store.LastSentAsync(wa, Ct));
+            await store.RecordAsync(wa, 992, 7, "sent", "office_follow_up", null, Ct);
+            Assert.NotNull(await store.LastSentAsync(wa, Ct));
+        }
+        finally
+        {
+            await db.ExecAsync($"""
+                DELETE FROM hazem.follow_ups WHERE wa_id IN ('{wa}', '{other}');
+                DELETE FROM hazem.chatwoot_threads WHERE wa_id IN ('{wa}', '{other}');
+                DELETE FROM hazem.persons WHERE wa_id IN ('{wa}', '{other}');
+                """);
+        }
+    }
+
+    [Fact]
     public async Task Ready_check_is_healthy_when_the_schema_exists()
     {
         using var client = _factory.CreateClient();
