@@ -21,7 +21,7 @@ public sealed class FollowUpStore(HazemDbContext db, BookingStore booking, TimeP
 
     private sealed record FactsRow(string? OfficeName, string? Name, bool FullName, string? ServiceKind, bool Urf, bool Appointment);
 
-    private sealed record ThreadRow(string WaId, long ConversationId, string? WindowLabel);
+    private sealed record ThreadRow(string WaId, long ConversationId, string? WindowLabel, DateTimeOffset? WindowUntil, bool OfficeHolds);
 
     public async Task<IReadOnlyDictionary<string, DateTimeOffset>> WindowsAsync(IReadOnlyCollection<string> waIds, CancellationToken ct)
     {
@@ -89,13 +89,21 @@ public sealed class FollowUpStore(HazemDbContext db, BookingStore booking, TimeP
         }
     }
 
-    public async Task<IReadOnlyList<(string WaId, long ConversationId, string? Label)>> ThreadsAsync(CancellationToken ct) =>
+    /// <summary>
+    /// Every Chatwoot thread with what it shows now, and (v1.120) whether the office holds the client: his conversation is in
+    /// human_handoff (B-12), so the window's notes go to the staff who answer him.
+    /// </summary>
+    public async Task<IReadOnlyList<WindowThread>> ThreadsAsync(CancellationToken ct) =>
         (await db.Database.SqlQuery<ThreadRow>($"""
-            SELECT wa_id, conversation_id, window_label FROM hazem.chatwoot_threads
-            """).ToListAsync(ct)).Select(r => (r.WaId, r.ConversationId, r.WindowLabel)).ToList();
+            SELECT t.wa_id, t.conversation_id, t.window_label, t.window_until,
+                   EXISTS (SELECT 1 FROM hazem.persons p JOIN hazem.conversations c ON c.person_id = p.id
+                            WHERE p.wa_id = t.wa_id AND c.state = 'human_handoff') AS office_holds
+              FROM hazem.chatwoot_threads t
+            """).ToListAsync(ct)).Select(r => new WindowThread(r.WaId, r.ConversationId, r.WindowLabel, r.WindowUntil, r.OfficeHolds)).ToList();
 
-    public Task SaveLabelAsync(string waId, string label, CancellationToken ct) =>
-        db.Database.ExecuteSqlInterpolatedAsync($"UPDATE hazem.chatwoot_threads SET window_label = {label} WHERE wa_id = {waId}", ct);
+    public Task SaveWindowAsync(string waId, string label, DateTimeOffset? until, CancellationToken ct) =>
+        db.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE hazem.chatwoot_threads SET window_label = {label}, window_until = {until?.ToUniversalTime()} WHERE wa_id = {waId}", ct);
 }
 
 /// <summary>

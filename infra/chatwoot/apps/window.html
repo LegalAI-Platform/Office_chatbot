@@ -1,0 +1,279 @@
+<!doctype html>
+<!--
+  DECISIONS v1.120 (the owner, 2026-12-09: «هُم بيركّزوا أكتر على الchat… عايزها تكون موجودة في الchat بشكل كبير»; «اعمل الاتنين»;
+  «ظبط لي اليو اي بتاع التاب دي»). WhatsApp's 24 hours, counting down inside Chatwoot: a Dashboard App (Chatwoot's own feature, a
+  tab beside the messages of every conversation), served by Chatwoot itself from /app/public/hazem (docker-compose mounts
+  infra/chatwoot/apps there), so it is the same origin as Chatwoot and needs no key, no login and no call to the office's API.
+
+  Chatwoot gives the page the open conversation (Dashboard Apps: «appContext» on load, and again on
+  'chatwoot-dashboard-app:fetch-info'). The end of the window is the conversation's attribute window_until_at, kept by the API's
+  window worker (FollowUps.RefreshLabelsAsync) from WhatsApp's own record of the client's last message. If he wrote after the
+  attribute was last set (it lags up to a minute), his newest message in Chatwoot moves the end, less 2 minutes to be safe: the
+  page never says «open» longer than it is. The page asks Chatwoot again every 20 seconds and ticks every second.
+
+  Design: one status colour per state, always with its icon and words (never colour alone); contrast for light and dark; SVG
+  icons, not emoji; the ring is the only moving part (none with «reduce motion»); screen readers hear the state when it changes,
+  never the seconds.
+-->
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>وقت الرد</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f8fafc; --surface: #ffffff; --ink: #0f172a; --muted: #475569; --line: #e2e8f0; --track: #e2e8f0;
+    --open: #15803d; --open-tint: #f0fdf4; --open-line: #bbf7d0;
+    --soon: #b45309; --soon-tint: #fffbeb; --soon-line: #fde68a;
+    --shut: #b91c1c; --shut-tint: #fef2f2; --shut-line: #fecaca;
+    --none: #475569; --none-tint: #f1f5f9; --none-line: #e2e8f0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b1220; --surface: #111a2c; --ink: #f1f5f9; --muted: #a3b0c2; --line: #24324a; --track: #24324a;
+      --open: #4ade80; --open-tint: #0f2a1c; --open-line: #1f5135;
+      --soon: #fbbf24; --soon-tint: #2b2109; --soon-line: #5a4512;
+      --shut: #f87171; --shut-tint: #2d1414; --shut-line: #5c2424;
+      --none: #a3b0c2; --none-tint: #172238; --none-line: #24324a;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); }
+  body {
+    color: var(--ink); font: 16px/1.5 "Segoe UI", "Noto Kufi Arabic", "Noto Sans Arabic", Tahoma, sans-serif;
+    padding: 16px; min-height: 100vh;
+  }
+  .panel {
+    --tone: var(--none); --tint: var(--none-tint); --edge: var(--none-line);
+    max-width: 440px; margin: 0 auto; background: var(--surface); border: 1px solid var(--line); border-radius: 18px;
+    box-shadow: 0 1px 2px rgb(15 23 42 / 6%), 0 8px 24px rgb(15 23 42 / 6%); overflow: hidden;
+  }
+  .panel[data-state="open"] { --tone: var(--open); --tint: var(--open-tint); --edge: var(--open-line); }
+  .panel[data-state="soon"] { --tone: var(--soon); --tint: var(--soon-tint); --edge: var(--soon-line); }
+  .panel[data-state="shut"] { --tone: var(--shut); --tint: var(--shut-tint); --edge: var(--shut-line); }
+
+  .head {
+    display: flex; align-items: center; gap: 10px; padding: 14px 16px; background: var(--tint); border-bottom: 1px solid var(--edge);
+  }
+  .head .icon { width: 22px; height: 22px; flex: none; color: var(--tone); }
+  .head h1 { margin: 0; font-size: 17px; font-weight: 700; line-height: 1.35; color: var(--ink); }
+  .head p { margin: 0; font-size: 13px; color: var(--muted); }
+
+  .body { padding: 20px 16px 18px; display: grid; justify-items: center; gap: 14px; }
+  .ring { position: relative; width: min(232px, 72vw); aspect-ratio: 1; }
+  .ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+  .ring circle { fill: none; stroke-width: 12; }
+  .ring .track { stroke: var(--track); }
+  .ring .left { stroke: var(--tone); stroke-linecap: round; transition: stroke-dashoffset .6s ease; } /* the colour changes at once, with the state */
+  .ring .left.empty { visibility: hidden; } /* nothing left: no dot at the top */
+  .clock { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
+  .digits { direction: ltr; display: flex; gap: 2px; justify-content: center; align-items: flex-start; }
+  .unit { display: grid; justify-items: center; }
+  .unit b {
+    font-size: clamp(30px, 10.5vw, 44px); font-weight: 800; line-height: 1.05; letter-spacing: .5px; color: var(--tone);
+    font-variant-numeric: tabular-nums;
+  }
+  .unit span { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .sep { font-size: clamp(26px, 9vw, 38px); font-weight: 700; line-height: 1.1; color: var(--muted); padding: 0 2px; }
+  .caption { margin-top: 8px; font-size: 13px; color: var(--muted); }
+
+  .facts { width: 100%; display: grid; gap: 8px; margin: 0; }
+  .fact {
+    display: flex; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px;
+    font-size: 14px;
+  }
+  .fact dt { color: var(--muted); }
+  .fact dd { margin: 0; font-weight: 600; text-align: left; }
+
+  .note {
+    width: 100%; display: flex; gap: 10px; align-items: flex-start; padding: 12px; border-radius: 12px; font-size: 14px;
+    background: var(--tint); border: 1px solid var(--edge); color: var(--ink);
+  }
+  .note .icon { width: 20px; height: 20px; flex: none; color: var(--tone); margin-top: 2px; }
+  .note ol { margin: 6px 0 0; padding-inline-start: 20px; }
+  .note li + li { margin-top: 2px; }
+  .note strong { font-weight: 700; }
+  [hidden] { display: none !important; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  @media (prefers-reduced-motion: reduce) { .ring .left { transition: none; } }
+</style>
+</head>
+<body>
+<!-- SVG icons (decorative: the words beside them say the same), drawn once and reused -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-open" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/></g></symbol>
+  <symbol id="i-soon" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/></g></symbol>
+  <symbol id="i-shut" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></g></symbol>
+  <symbol id="i-none" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></g></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></g></symbol>
+</svg>
+
+<main class="panel" id="panel" data-state="none">
+  <header class="head">
+    <svg class="icon" aria-hidden="true"><use id="headIcon" href="#i-none"/></svg>
+    <div>
+      <h1 id="title">وقت الرد على العميل</h1>
+      <p id="subtitle">بيجيب بيانات المحادثة من Chatwoot…</p>
+    </div>
+  </header>
+
+  <section class="body">
+    <div class="ring" id="ring">
+      <svg viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+        <circle class="track" cx="60" cy="60" r="52"/>
+        <circle class="left" id="arc" cx="60" cy="60" r="52"/>
+      </svg>
+      <div class="clock">
+        <div class="digits" role="timer" aria-label="الوقت الباقي على قفل الشات">
+          <div class="unit"><b id="hh">--</b><span>ساعة</span></div>
+          <div class="sep" aria-hidden="true">:</div>
+          <div class="unit"><b id="mm">--</b><span>دقيقة</span></div>
+          <div class="sep" aria-hidden="true">:</div>
+          <div class="unit"><b id="ss">--</b><span>ثانية</span></div>
+        </div>
+        <div class="caption" id="caption">باقي من 24 ساعة</div>
+      </div>
+    </div>
+
+    <dl class="facts" id="facts" hidden>
+      <div class="fact"><dt id="untilLabel">الرد مفتوح لحد</dt><dd id="until">—</dd></div>
+    </dl>
+
+    <div class="note" id="soonNote" hidden>
+      <svg class="icon" aria-hidden="true"><use href="#i-soon"/></svg>
+      <div><strong>فاضل أقل من ساعتين.</strong> لو محتاج ترد على العميل، رد دلوقتي قبل ما الشات يتقفل.</div>
+    </div>
+
+    <div class="note" id="shutNote" hidden>
+      <svg class="icon" aria-hidden="true"><use href="#i-shut"/></svg>
+      <div>
+        <strong>الرد العادي مش هيوصل للعميل.</strong> عدّت 24 ساعة من آخر رسالة ليه، فواتساب مش بيسمح غير برسالة متابعة.
+        <ol>
+          <li>افتح <strong>الماكروز</strong> من الجنب.</li>
+          <li>اختار <strong>«📩 ابعت رسالة متابعة»</strong>.</li>
+          <li>أول ما العميل يرد، الشات يتفتح تاني وتقدر تكتب له عادي.</li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="note" id="noneNote" hidden>
+      <svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>
+      <div>مفيش رسالة من العميل في المحادثة دي لسه، فمفيش وقت رد يتحسب.</div>
+    </div>
+  </section>
+  <p class="sr-only" id="status" aria-live="polite"></p>
+</main>
+
+<script>
+(() => {
+  "use strict";
+  const DAY = 24 * 3600 * 1000, SOON = 2 * 3600 * 1000, SAFETY = 2 * 60 * 1000;
+  const $ = (id) => document.getElementById(id);
+
+  // «الخميس 10/12 2:58 ص», as the attribute «الرد مفتوح لحد» writes it; the day/month kept left-to-right (Arabic's own pattern
+  // puts a right-to-left mark between them, and «10/12» would read «12/10»).
+  const parts = new Intl.DateTimeFormat("ar-EG-u-nu-latn", {
+    timeZone: "Africa/Cairo", weekday: "long", day: "numeric", month: "numeric", hour: "numeric", minute: "2-digit", hour12: true,
+  });
+  const when = (ms) => {
+    const p = Object.fromEntries(parts.formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+    return `${p.weekday} ⁦${p.day}/${p.month}⁩ ${p.hour}:${p.minute} ${p.dayPeriod || ""}`.trim();
+  };
+
+  // The ring: the share of the 24 hours still left.
+  const arc = $("arc"), R = 52, C = 2 * Math.PI * R;
+  arc.style.strokeDasharray = `${C}`;
+  const ring = (share) => {
+    const left = Math.max(0, Math.min(1, share));
+    arc.style.strokeDashoffset = `${C * (1 - left)}`;
+    arc.classList.toggle("empty", left <= 0);
+  };
+  ring(0);
+
+  let until = null, known = false, shownState = "";
+
+  // The end of the window from what Chatwoot gives: the API's attribute, moved forward by a newer message of his.
+  function endOf(conversation) {
+    const at = Date.parse((conversation.custom_attributes || {}).window_until_at || "");
+    const incoming = (conversation.messages || []).filter((m) => m && m.message_type === 0 && m.created_at)
+      .map((m) => m.created_at * 1000);
+    const byMessage = incoming.length ? Math.max(...incoming) + DAY - SAFETY : NaN;
+    if (isNaN(at)) return isNaN(byMessage) ? null : byMessage;
+    return isNaN(byMessage) ? at : Math.max(at, byMessage);
+  }
+
+  window.addEventListener("message", (event) => {
+    if (event.origin !== window.location.origin) return; // only Chatwoot itself (the same origin)
+    let message = event.data;
+    if (typeof message === "string") {
+      try { message = JSON.parse(message); } catch { return; }
+    }
+    if (!message || message.event !== "appContext" || !message.data || !message.data.conversation) return;
+    until = endOf(message.data.conversation);
+    known = true;
+    render();
+  });
+
+  const two = (n) => String(n).padStart(2, "0");
+
+  const STATES = {
+    open: { icon: "#i-open", title: "الرد اليدوي مفتوح", sub: "تقدر ترد على العميل عادي من هنا.", say: "الشات مفتوح، وتقدر ترد على العميل." },
+    soon: { icon: "#i-soon", title: "الشات قرّب يتقفل", sub: "فاضل أقل من ساعتين على قفل الرد.", say: "فاضل أقل من ساعتين والشات يتقفل." },
+    shut: { icon: "#i-shut", title: "الشات مقفول", sub: "ابعت رسالة متابعة من الماكروز.", say: "الشات مقفول. ابعت رسالة متابعة من الماكروز." },
+    none: { icon: "#i-none", title: "وقت الرد على العميل", sub: "مفيش رسالة من العميل لسه.", say: "مفيش رسالة من العميل لسه." },
+  };
+
+  function show(state) {
+    const s = STATES[state];
+    $("panel").dataset.state = state;
+    $("headIcon").setAttribute("href", s.icon);
+    $("title").textContent = s.title;
+    $("subtitle").textContent = s.sub;
+    $("soonNote").hidden = state !== "soon";
+    $("shutNote").hidden = state !== "shut";
+    $("noneNote").hidden = state !== "none";
+    $("facts").hidden = state === "none";
+    if (state !== shownState) { $("status").textContent = s.say; shownState = state; } // only when the state changes
+  }
+
+  function render() {
+    if (!known) return;
+    if (until === null) {
+      show("none");
+      $("hh").textContent = $("mm").textContent = $("ss").textContent = "--";
+      $("caption").textContent = "";
+      ring(0);
+      return;
+    }
+    const left = until - Date.now();
+    if (left <= 0) {
+      show("shut");
+      $("hh").textContent = $("mm").textContent = $("ss").textContent = "00";
+      $("caption").textContent = "الـ 24 ساعة خلصت";
+      $("untilLabel").textContent = "اتقفل";
+      $("until").textContent = when(until);
+      ring(0);
+      return;
+    }
+    const s = Math.floor(left / 1000);
+    show(left <= SOON ? "soon" : "open");
+    $("hh").textContent = two(Math.floor(s / 3600));
+    $("mm").textContent = two(Math.floor((s % 3600) / 60));
+    $("ss").textContent = two(s % 60);
+    // the last two hours are measured against themselves, so the ring visibly runs down when it matters most
+    $("caption").textContent = left <= SOON ? "باقي من آخر ساعتين" : "باقي من 24 ساعة";
+    $("untilLabel").textContent = "الرد مفتوح لحد";
+    $("until").textContent = when(until);
+    ring(left <= SOON ? left / SOON : left / DAY);
+  }
+
+  const ask = () => window.parent.postMessage("chatwoot-dashboard-app:fetch-info", "*");
+  ask();
+  setInterval(ask, 20000);
+  setInterval(render, 1000);
+})();
+</script>
+</body>
+</html>

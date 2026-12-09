@@ -49,9 +49,11 @@ public interface IChatwootApi
 
     /// <summary>
     /// v1.119 (TASK 22 2.3): the conversation's WhatsApp-window label (one of <see cref="WindowLabel.All"/>, the others taken off,
-    /// any other label kept) and its attribute «الرد مفتوح لحد». Without the call, nothing.
+    /// any other label kept; null: the label is left as it is) and its attributes: «الرد مفتوح لحد» (<paramref name="until"/>)
+    /// and, v1.120, the same moment for the countdown inside Chatwoot (<paramref name="untilAt"/>, ISO 8601). Other attributes
+    /// are kept. Without the call, nothing.
     /// </summary>
-    Task SetWindowAsync(long conversationId, string label, string until, CancellationToken ct) => Task.CompletedTask;
+    Task SetWindowAsync(long conversationId, string? label, string until, string untilAt, CancellationToken ct) => Task.CompletedTask;
 
     /// <summary>Who «حازم (النظام)» is: what it wrote comes back by webhook and is not sent again.</summary>
     Task<long> SystemUserIdAsync(CancellationToken ct);

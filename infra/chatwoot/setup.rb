@@ -8,10 +8,12 @@
 #   - the API inbox «واتساب (حازم)»: no WhatsApp, no Meta. Its webhook calls the api on chatwoot_net,
 #     signed with CHATWOOT_WEBHOOK_TOKEN (X-Chatwoot-Signature). Auto-assignment off: the office assigns;
 #   - Chatwoot's first-run page closed: otherwise anyone who opens Chatwoot could make a super admin;
-#   - v1.119: the 24-hour labels, the attribute «الرد مفتوح لحد» and the macro «📩 ابعت رسالة متابعة».
+#   - v1.119: the 24-hour labels, the attribute «الرد مفتوح لحد» and the macro «📩 ابعت رسالة متابعة»;
+#   - v1.120: the Dashboard App «⏳ وقت الرد» (apps/window.html), the 24 hours counting down in each conversation.
 # Prints one JSON line with the ids; never a token.
 require 'json'
 require 'securerandom'
+require 'digest'
 
 def need(name)
   value = ENV.fetch(name, '')
@@ -69,6 +71,16 @@ ActiveRecord::Base.transaction do
               Macro.new(account: account, name: '📩 ابعت رسالة متابعة', created_by: hazem)
   follow_up.update!(visibility: :global, updated_by: hazem,
                     actions: [{ 'action_name' => 'add_private_note', 'action_params' => ['📩 ابعت رسالة متابعة'] }])
+
+  # v1.120: «⏳ وقت الرد», a tab beside the messages of every conversation: WhatsApp's 24 hours counting down (apps/window.html,
+  # served by Chatwoot from /app/public/hazem). Chatwoot tells browsers to keep its static files a year, so the address carries
+  # the page's own hash: a changed page is a new address.
+  page = File.read(File.join(__dir__, 'apps', 'window.html'))
+  version = Digest::SHA256.hexdigest(page)[0, 10]
+  url = "#{ENV.fetch('FRONTEND_URL').chomp('/')}/hazem/window.html?v=#{version}"
+  window_app = DashboardApp.find_by(account: account, title: '⏳ وقت الرد') ||
+               DashboardApp.new(account: account, title: '⏳ وقت الرد', user: hazem)
+  window_app.update!(content: [{ 'type' => 'frame', 'url' => url }])
 
   ::Redis::Alfred.delete(::Redis::Alfred::CHATWOOT_INSTALLATION_ONBOARDING)
 

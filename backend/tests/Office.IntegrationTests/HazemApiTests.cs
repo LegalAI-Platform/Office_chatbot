@@ -380,6 +380,7 @@ public sealed class HazemApiTests(TestDatabase db) : IAsyncLifetime
         await db.ExecAsync($"""
             DELETE FROM hazem.follow_ups WHERE wa_id IN ('{wa}', '{other}');
             DELETE FROM hazem.chatwoot_threads WHERE wa_id IN ('{wa}', '{other}');
+            DELETE FROM hazem.conversations WHERE person_id IN (SELECT id FROM hazem.persons WHERE wa_id IN ('{wa}', '{other}'));
             DELETE FROM hazem.persons WHERE wa_id IN ('{wa}', '{other}');
             INSERT INTO hazem.persons (id, wa_id, name_normalized, full_name_provided) VALUES (gen_random_uuid(), '{wa}', 'أحمد محمد علي', true);
             INSERT INTO hazem.chatwoot_threads (wa_id, contact_id, source_id, conversation_id) VALUES ('{wa}', 1, 's-992', 992), ('{other}', 1, 's-993', 993);
@@ -393,10 +394,21 @@ public sealed class HazemApiTests(TestDatabase db) : IAsyncLifetime
             Assert.Equal(last.AddHours(24).ToUnixTimeSeconds(), Assert.Single(windows, w => w.Key == wa).Value.ToUnixTimeSeconds());
             Assert.False(windows.ContainsKey(other)); // never wrote
 
-            var threads = await store.ThreadsAsync(Ct);
-            Assert.Contains((wa, 992L, (string?)null), threads);
-            await store.SaveLabelAsync(wa, Office.Application.Chatwoot.WindowLabel.Open, Ct);
-            Assert.Contains((wa, 992L, (string?)Office.Application.Chatwoot.WindowLabel.Open), await store.ThreadsAsync(Ct));
+            var thread = Assert.Single(await store.ThreadsAsync(Ct), t => t.WaId == wa);
+            Assert.Equal((992L, (string?)null, (DateTimeOffset?)null, false), (thread.ConversationId, thread.Label, thread.Until, thread.OfficeHolds));
+            var end = last.AddHours(24);
+            await store.SaveWindowAsync(wa, Office.Application.Chatwoot.WindowLabel.Open, end, Ct);
+            thread = Assert.Single(await store.ThreadsAsync(Ct), t => t.WaId == wa);
+            Assert.Equal(Office.Application.Chatwoot.WindowLabel.Open, thread.Label);
+            Assert.Equal(end.ToUnixTimeSeconds(), thread.Until!.Value.ToUnixTimeSeconds());
+
+            // v1.120: the office holds him (B-12's human_handoff): the window's notes go to the staff
+            await db.ExecAsync($"""
+                INSERT INTO hazem.conversations (id, person_id, state)
+                SELECT gen_random_uuid(), id, 'human_handoff' FROM hazem.persons WHERE wa_id = '{wa}'
+                """);
+            Assert.True(Assert.Single(await store.ThreadsAsync(Ct), t => t.WaId == wa).OfficeHolds);
+            Assert.False(Assert.Single(await store.ThreadsAsync(Ct), t => t.WaId == other).OfficeHolds);
 
             var facts = await store.FactsAsync(wa, Ct);
             Assert.Equal(("أحمد", Office.Application.Chatwoot.FollowUpFacts.Fallback), (facts.Name, facts.Topic()));
@@ -411,6 +423,7 @@ public sealed class HazemApiTests(TestDatabase db) : IAsyncLifetime
             await db.ExecAsync($"""
                 DELETE FROM hazem.follow_ups WHERE wa_id IN ('{wa}', '{other}');
                 DELETE FROM hazem.chatwoot_threads WHERE wa_id IN ('{wa}', '{other}');
+                DELETE FROM hazem.conversations WHERE person_id IN (SELECT id FROM hazem.persons WHERE wa_id IN ('{wa}', '{other}'));
                 DELETE FROM hazem.persons WHERE wa_id IN ('{wa}', '{other}');
                 """);
         }

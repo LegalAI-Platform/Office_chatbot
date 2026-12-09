@@ -30,10 +30,41 @@ public static class WindowLabel
     public static string For(DateTimeOffset? until, DateTimeOffset now) =>
         until is not { } u || u <= now ? Closed : u - now <= Soon ? Closing : Open;
 
-    /// <summary>The conversation's attribute «الرد مفتوح لحد»: «الثلاثاء 9/12 3:35 م», empty when closed.</summary>
+    /// <summary>
+    /// The conversation's attribute «الرد مفتوح لحد»: «الثلاثاء 9/12 3:35 م», empty when closed. v1.120: a date, never «النهارده» or
+    /// «بكرة», which would be wrong the next day (the attribute stays until the window moves).
+    /// </summary>
     public static string Until(DateTimeOffset? until, DateTimeOffset now) =>
-        until is { } u && u > now ? BookingWords.Row(u, now) : "";
+        until is { } u && u > now ? When(u) : "";
+
+    /// <summary>v1.120: the end as a moment (ISO 8601, UTC) for the countdown inside Chatwoot; empty when he never wrote.</summary>
+    public static string UntilAt(DateTimeOffset? until) =>
+        until is { } u ? u.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture) : "";
+
+    /// <summary>«الثلاثاء 9/12 3:35 م» (Cairo).</summary>
+    public static string When(DateTimeOffset at) => $"{BookingWords.Date(at)} {BookingWords.Time(at)}";
 }
+
+/// <summary>
+/// v1.120 (the owner, 2026-12-09: «هُم بيركّزوا أكتر على الchat… عايزها تكون موجودة في الchat بشكل كبير»; the plan, «اعمل
+/// الاتنين»): in a conversation the office holds, a private note where the staff type, each time its window changes. Never on
+/// the first label a conversation gets (no flood on the first round), never while Hazem holds it.
+/// </summary>
+public static class WindowNote
+{
+    public static string? For(string? before, string now, DateTimeOffset? until) =>
+        before is null || before == now ? null
+        : now == WindowLabel.Closing && until is { } closes
+            ? $"⏳ فاضل أقل من ساعتين والشات يتقفل (لحد {WindowLabel.When(closes)}). لو محتاج ترد على العميل، رد دلوقتي."
+        : now == WindowLabel.Closed
+            ? "🔒 الشات اتقفل: عدّت 24 ساعة من آخر رسالة للعميل. الرد العادي مش هيوصله. دوس «📩 ابعت رسالة متابعة» من الماكروز."
+        : now == WindowLabel.Open && until is { } open
+            ? $"🟢 العميل كتب، والشات مفتوح تاني لحد {WindowLabel.When(open)} (24 ساعة)."
+        : null;
+}
+
+/// <summary>A Chatwoot conversation as the window worker sees it: what it shows now, and whether the office holds it.</summary>
+public sealed record WindowThread(string WaId, long ConversationId, string? Label, DateTimeOffset? Until, bool OfficeHolds);
 
 /// <summary>The template the staff send to reopen a client (2.1). Its words live at Meta; these are only for Chatwoot's copy.</summary>
 public static class FollowUpTemplate
@@ -93,10 +124,11 @@ public interface IFollowUpStore
     /// <summary>«كلّم العميل تليفون»: the template could not go out.</summary>
     Task CallTaskAsync(string waId, string key, CancellationToken ct);
 
-    /// <summary>Chatwoot's open threads with the label they show now (for the worker).</summary>
-    Task<IReadOnlyList<(string WaId, long ConversationId, string? Label)>> ThreadsAsync(CancellationToken ct);
+    /// <summary>Chatwoot's threads with the label and the end they show now, and whether the office holds the client (the worker).</summary>
+    Task<IReadOnlyList<WindowThread>> ThreadsAsync(CancellationToken ct);
 
-    Task SaveLabelAsync(string waId, string label, CancellationToken ct);
+    /// <summary>What the conversation shows now: its label and the end of its window.</summary>
+    Task SaveWindowAsync(string waId, string label, DateTimeOffset? until, CancellationToken ct);
 }
 
 /// <summary>«📩 ابعت رسالة متابعة» (2.2): the template, once per silence, never while a free reply can still go.</summary>
@@ -182,7 +214,11 @@ public sealed class FollowUps(IChatwootApi api, IChatwootStore threads, IFollowU
         return Result.Sent;
     }
 
-    /// <summary>The worker (2.3): each open conversation's label, changed in Chatwoot only when it changed. How many changed.</summary>
+    /// <summary>
+    /// The worker (2.3): each conversation's label and the end of its window, changed in Chatwoot only when they changed. v1.120:
+    /// a new end with the same label (he wrote again while it was open) updates the time only, so «الرد مفتوح لحد» and the
+    /// countdown are never behind; a new label in a conversation the office holds also leaves a note. How many changed.
+    /// </summary>
     public async Task<int> RefreshLabelsAsync(CancellationToken ct)
     {
         if (!api.Configured)
@@ -199,24 +235,30 @@ public sealed class FollowUps(IChatwootApi api, IChatwootStore threads, IFollowU
         var now = clock.GetUtcNow();
         var windows = await store.WindowsAsync([.. open.Select(t => t.WaId)], ct);
         var changed = 0;
-        foreach (var (waId, conversationId, shown) in open)
+        foreach (var t in open)
         {
-            var until = windows.TryGetValue(waId, out var u) ? u : (DateTimeOffset?)null;
+            var until = windows.TryGetValue(t.WaId, out var u) ? u : (DateTimeOffset?)null;
             var label = WindowLabel.For(until, now);
-            if (label == shown)
+            var newLabel = label != t.Label;
+            if (!newLabel && SameMinute(until, t.Until))
             {
                 continue;
             }
 
             try
             {
-                await api.SetWindowAsync(conversationId, label, WindowLabel.Until(until, now), ct);
-                await store.SaveLabelAsync(waId, label, ct);
+                await api.SetWindowAsync(t.ConversationId, newLabel ? label : null, WindowLabel.Until(until, now), WindowLabel.UntilAt(until), ct);
+                await store.SaveWindowAsync(t.WaId, label, until, ct);
                 changed++;
             }
             catch (Exception e) when (e is HttpRequestException or TaskCanceledException or ChatwootException)
             {
-                // the next round tries again
+                continue; // the next round tries again
+            }
+
+            if (newLabel && t.OfficeHolds && WindowNote.For(t.Label, label, until) is { } note)
+            {
+                await NoteAsync(t.ConversationId, note, ct);
             }
         }
 
@@ -236,6 +278,9 @@ public sealed class FollowUps(IChatwootApi api, IChatwootStore threads, IFollowU
     }
 
     private static string? Short(string? code) => code is null ? null : code.Length <= 80 ? code : code[..80];
+
+    private static bool SameMinute(DateTimeOffset? a, DateTimeOffset? b) =>
+        a is null ? b is null : b is not null && Math.Abs((a.Value - b.Value).TotalSeconds) < 60;
 }
 
 /// <summary>The staff's notes (2.2), in plain Arabic.</summary>
