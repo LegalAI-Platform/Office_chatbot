@@ -126,7 +126,7 @@ public sealed class AnthropicIntentClassifier(IOptions<HazemOptions> options, Ti
     {
         if (_client is null || _clientKey != key)
         {
-            _client = new AnthropicClient { ApiKey = key, MaxRetries = 1 };
+            _client = new AnthropicClient { ApiKey = key, MaxRetries = 1, BaseUrl = options.Value.AnthropicBaseUrl };
             _clientKey = key;
         }
 

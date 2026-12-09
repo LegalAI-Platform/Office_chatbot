@@ -58,14 +58,14 @@ public sealed class AnthropicReplyReviewer(IOptions<HazemOptions> options) : IRe
             return ReplyReview.Unavailable + "_nokey";
         }
 
-        var model = settings.Get(Conversational.ModelKey) is { Length: > 0 } m && m.StartsWith("claude", StringComparison.Ordinal) ? m : o.AnthropicModel;
+        var model = settings.Get(Conversational.ModelKey) is { Length: > 0 } m && Office.Application.Costs.AiModels.IsClaude(m) ? m : o.AnthropicModel;
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(Budget);
         try
         {
             if (_client is null || _clientKey != o.AnthropicApiKey)
             {
-                _client = new AnthropicClient { ApiKey = o.AnthropicApiKey, MaxRetries = 0 };
+                _client = new AnthropicClient { ApiKey = o.AnthropicApiKey, MaxRetries = 0, BaseUrl = o.AnthropicBaseUrl };
                 _clientKey = o.AnthropicApiKey;
             }
 
