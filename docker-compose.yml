@@ -318,6 +318,12 @@ services:
       Chatwoot__WebhookSecret: ${CHATWOOT_WEBHOOK_TOKEN:-}
       # TASK 08 (T-14, P2): the lawyer's Google Calendar through a service account. Empty = no times offered.
       Hazem__GoogleServiceAccountJson: ${GOOGLE_SERVICE_ACCOUNT_JSON:-}
+      # v1.121 (B-04.1): Watheq, the office's case system, for «قضيتي وصلت لإيه». Either empty = the case question never runs.
+      Hazem__WatheqBaseUrl: ${WATHEQ_BASE_URL:-}
+      Hazem__WatheqApiKey: ${WATHEQ_API_KEY:-}
+    # v1.121: Watheq on the same machine (http://host.docker.internal:8081/...); Docker Desktop has the name already, Linux needs this
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     healthcheck:
       # Process only; /health/ready (database and migration 0003) is checked by the healthcheck job.
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health/live | grep -q Healthy"]

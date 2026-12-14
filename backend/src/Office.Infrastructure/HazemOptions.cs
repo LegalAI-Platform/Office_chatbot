@@ -54,6 +54,15 @@ public sealed class HazemOptions
     /// </summary>
     public string GoogleServiceAccountJson { get; set; } = "";
 
+    /// <summary>
+    /// v1.121 (B-04.1): WATHEQ_BASE_URL, Watheq's API for Hazem, e.g. http://host.docker.internal:8081/api/integrations/hazem.
+    /// Empty: the case question never runs (Watheq «unavailable»: the office answers as before, B-04).
+    /// </summary>
+    public string WatheqBaseUrl { get; set; } = "";
+
+    /// <summary>v1.121: WATHEQ_API_KEY, sent in X-Hazem-Key. Entered by the owner only; never logged.</summary>
+    public string WatheqApiKey { get; set; } = "";
+
     public const string DefaultOpenAiModel = "gpt-4.1-mini";
     public const string DefaultOpenAiBaseUrl = "https://api.openai.com/v1";
     public const string DefaultAnthropicModel = "claude-opus-5-5";

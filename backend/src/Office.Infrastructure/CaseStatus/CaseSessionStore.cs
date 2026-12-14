@@ -1,0 +1,42 @@
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Office.Application.CaseStatus;
+using Office.Infrastructure.Persistence;
+
+namespace Office.Infrastructure.CaseStatus;
+
+/// <summary>v1.121 (B-04.1): hazem.case_status_sessions, one row per sender (migration 0093).</summary>
+public sealed class CaseSessionStore(HazemDbContext db) : ICaseSessionStore
+{
+    // read by the context's snake_case names (as FollowUpStore: a PascalCase alias is not found)
+    private sealed record Row(string WaId, string Step, bool Linked, string? Token, DateTimeOffset? TokenUntil, string? Cases, int Asked,
+        DateTimeOffset UpdatedAt);
+
+    public async Task<CaseSession?> LoadAsync(string waId, CancellationToken ct)
+    {
+        var row = await db.Database.SqlQuery<Row>($"""
+            SELECT wa_id, step, linked, token, token_until, cases::text AS cases, asked, updated_at
+              FROM hazem.case_status_sessions WHERE wa_id = {waId}
+            """).FirstOrDefaultAsync(ct);
+        if (row is null)
+        {
+            return null;
+        }
+
+        return new CaseSession(row.WaId, Enum.TryParse<CaseStep>(row.Step, true, out var step) ? step : CaseStep.None, row.Linked,
+            row.Token, row.TokenUntil, row.Cases is null ? null : JsonSerializer.Deserialize<List<WatheqCase>>(row.Cases), row.Asked,
+            row.UpdatedAt);
+    }
+
+    public Task SaveAsync(CaseSession s, CancellationToken ct)
+    {
+        var step = s.Step.ToString().ToLowerInvariant();
+        var cases = s.Cases is null ? null : JsonSerializer.Serialize(s.Cases);
+        return db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO hazem.case_status_sessions (wa_id, step, linked, token, token_until, cases, asked, updated_at)
+            VALUES ({s.WaId}, {step}, {s.Linked}, {s.Token}, {s.TokenUntil}, CAST({cases} AS jsonb), {s.Asked}, {s.UpdatedAt})
+            ON CONFLICT (wa_id) DO UPDATE SET step = EXCLUDED.step, linked = EXCLUDED.linked, token = EXCLUDED.token,
+              token_until = EXCLUDED.token_until, cases = EXCLUDED.cases, asked = EXCLUDED.asked, updated_at = EXCLUDED.updated_at
+            """, ct);
+    }
+}

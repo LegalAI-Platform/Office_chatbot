@@ -168,6 +168,14 @@ public static class DependencyInjection
         services.AddScoped<Urf.UrfNotices>();
         services.AddScoped<Urf.PanelUrf>();
 
+        // v1.121 (B-04.1): «قضيتي وصلت لإيه» from Watheq. The client has no loggers: X-Hazem-Key and the token are in its headers.
+        services.AddHttpClient<Application.CaseStatus.IWatheqClient, CaseStatus.WatheqClient>(CaseStatus.WatheqClient.HttpClientName,
+                c => c.Timeout = TimeSpan.FromSeconds(8))
+            .RemoveAllLoggers();
+        services.AddScoped<Application.CaseStatus.ICaseSessionStore, CaseStatus.CaseSessionStore>();
+        services.AddSingleton<Application.CaseStatus.IDecisionSimplifier, AnthropicDecisionSimplifier>();
+        services.AddScoped<Application.CaseStatus.CaseStatusDesk>();
+
         // v1.31 (B-01.7, B-26): the returning client's new request and the service rating.
         services.AddScoped<Ratings.RatingStore>();
         services.AddScoped<Application.Ratings.IRatingStore>(sp => sp.GetRequiredService<Ratings.RatingStore>());

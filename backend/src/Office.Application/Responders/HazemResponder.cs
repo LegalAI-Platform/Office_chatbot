@@ -1,4 +1,5 @@
 using Office.Application.Booking;
+using Office.Application.CaseStatus;
 using Office.Application.Conversations;
 using Office.Application.Ratings;
 using Office.Application.Reminders;
@@ -39,7 +40,8 @@ public sealed class HazemResponder(
     IUrgentCalls? urgentCalls = null,
     IReplyWriter? writer = null,
     IConversationHistory? chat = null,
-    IReplyReviewer? reviewer = null) : ITurnResponder
+    IReplyReviewer? reviewer = null,
+    CaseStatusDesk? caseStatus = null) : ITurnResponder
 {
     /// <summary>
     /// TASK 10 (v1.14): the written services run (an order from the request to the delivery) only when every
@@ -331,6 +333,23 @@ public sealed class HazemResponder(
         plan.CaseSaidOn = settings.Flag(UnderstandingV2.SwitchKey) && settings.Flag(UrfCaseSaid.SwitchKey);
         // TASK 12 (B-18): the reminders run whenever their texts are approved, the booking from WhatsApp on or off.
         var remindersOn = booking is not null && ReminderTexts.Keys.All(k => texts.TryGetValue(k, out var t) && t.Active);
+        // v1.121 (B-04.1): «قضيتي وصلت لإيه» answered from Watheq, with hazem.case_status on and its texts approved; off: B-04 as before
+        var caseOn = caseStatus is not null && CaseStatusDesk.On(settings, texts);
+        var caseUsage = new List<Costs.AiUsage>();
+        var caseNotes = new List<string>();
+        if (caseOn && CaseInput.IsTalkToLawyer(turn))
+        {
+            // the words the case answers tell him to write: the office at once, as «أكلم حد من المكتب» (sv:human), never a guess
+            turn = turn with
+            {
+                Messages = [turn.Messages[^1] with
+                {
+                    Type = MessageType.Interactive, Text = null,
+                    Interactive = new Interactive("button_reply", ServiceRow.Id(ServiceRow.Human), "أكلم المحامي"),
+                }],
+            };
+        }
+
         var servicesOn = services is not null && ServiceTextKeys.All(k => texts.TryGetValue(k, out var t) && t.Active);
         if (servicesOn && !list.Blocked)
         {
@@ -349,6 +368,12 @@ public sealed class HazemResponder(
         else if (state.Conversation.HazemMayAnswer && !firstContact && ratings is not null && await RatingTurnAsync(turn, state, plan, now, ct))
         {
             // v1.31 (B-26): a row of the rating's list, or the reason after «يحتاج للتحسين»: answered by code, nothing else.
+        }
+        else if (caseOn && state.Conversation.HazemMayAnswer && !firstContact
+                 && await CaseTurnAsync(turn, list, settings, texts, plan, now, caseUsage, caseNotes, ct))
+        {
+            // v1.121 (B-04.1): his answer to the case question waiting (the 4 digits, his phone, the case he picks), or
+            // «📁 أنا موكل حالي»: read by code, never the AI (his national ID's digits never reach it)
         }
         else if (state.Conversation.HazemMayAnswer)
         {
@@ -666,6 +691,14 @@ public sealed class HazemResponder(
                     {
                         flow.RespondToUrf(null); // v1.90: the AI could not read them: the ages the code found, as before
                     }
+                    else if (caseOn && classification is { Intent: Intent.ExistingMatter, IsFallback: false }
+                             && await caseStatus!.StartAsync(turn.WaId, texts, settings, now, ct) is { Unavailable: false } asked)
+                    {
+                        // v1.121 (B-04.1): «قضيتي وصلت لإيه»: his cases from Watheq once he proves who he is; Watheq not answering
+                        // → B-04 as before (the office)
+                        plan.Steps.AddRange(asked.Steps);
+                        caseNotes.Add(asked.Note);
+                    }
                     else
                     {
                         flow.Respond(firstContact);
@@ -735,6 +768,8 @@ public sealed class HazemResponder(
             usage.Add(new Costs.AiUsage(Costs.AiUsageKind.Classify, call.Model, classified, call.LatencyMs));
         }
 
+        usage.AddRange(caseUsage); // v1.121: the «أخرى» decision said in plain words
+
         // v1.41 (TASK 17): the everyday reply in the writer's words, checked by code; off, down or doubtful → as approved.
         WrittenReply? written = null;
         string? repeatNote = null;
@@ -782,6 +817,7 @@ public sealed class HazemResponder(
 
         // Keys and reasons only (never a text): the API logs them with the turn.
         var notes = composed.Skipped.Select(x => $"text {x.Key} not sent: {x.Reason}").ToList();
+        notes.AddRange(caseNotes);
         if (written is { } w)
         {
             notes.Add($"written {w.Purpose}: {w.Guard}");
@@ -802,6 +838,44 @@ public sealed class HazemResponder(
         var effects = new TurnEffects(state, plan.Tasks,
             classification is null ? null : ClassificationRecord.From(turn.TurnId, classification), composed.Records, written, urfToSave, usage);
         return new TurnDecision(ResponderName, composed.Actions, effects, notes);
+    }
+
+    /// <summary>
+    /// v1.121 (B-04.1): a turn the case question answers by code. His answer to the question waiting; or «📁 أنا موكل حالي» (which
+    /// with the case question on asks him to prove who he is first, then tells him his cases). False: the turn goes on as any other
+    /// (no question waiting, words that are no answer to it, or Watheq not answering when he pressed the button: B-04 as before).
+    /// </summary>
+    private async Task<bool> CaseTurnAsync(Turn turn, ListMatch list, HazemSettings settings, IReadOnlyDictionary<string, ApprovedText> texts,
+        Plan plan, DateTimeOffset now, List<Costs.AiUsage> usage, List<string> notes, CancellationToken ct)
+    {
+        var outcome = await caseStatus!.ContinueAsync(turn, texts, settings, now, ct);
+        if (outcome is null && ServiceRow.In(turn) is { IsClient: true })
+        {
+            outcome = await caseStatus.StartAsync(turn.WaId, texts, settings, now, ct);
+            if (outcome.Unavailable)
+            {
+                notes.Add(outcome.Note);
+                return false; // «📁 أنا موكل حالي» as v1.116: the office at once
+            }
+        }
+
+        if (outcome is null)
+        {
+            return false;
+        }
+
+        notes.Add(outcome.Note);
+        usage.AddRange(outcome.Usage ?? []);
+        if (outcome.Unavailable)
+        {
+            // he answered, and Watheq could not: B-04, his message reaches the office (his staff member's when listed)
+            plan.Say(TextKeys.ExistingMatter);
+            plan.Task(PendingTask.ExistingClientMessage, list.ExistingClient?.StaffId);
+            return true;
+        }
+
+        plan.Steps.AddRange(outcome.Steps);
+        return true;
     }
 
     /// <summary>
