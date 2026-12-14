@@ -346,7 +346,9 @@ public static class CaseReply
         {
             lines.Add(T(CaseTexts.Session, ("date", held)));
             lines.Add(Decision(last, nextDate, nextTime, otherLine, T) ?? T(CaseTexts.OtherFallback));
-            if (!string.IsNullOrWhiteSpace(next?.Requirements))
+            // v1.121 (Watheq, the owner: «اعمل الاتنين»): what is due at the next hearing, never on a reserved case: «والحكم هيصدر
+            // يوم …» says it already, and its requirements («النطق بالحكم») are the court's, not the client's.
+            if (!string.IsNullOrWhiteSpace(next?.Requirements) && last.Decision != "reserved_for_judgment")
             {
                 lines.Add(T(CaseTexts.Requirements, ("requirements", next.Requirements)));
             }

@@ -55,6 +55,18 @@ public sealed class CaseStatusRulesTests
     }
 
     [Fact]
+    public void Watheq_s_live_other_decision_reaches_the_AI_with_no_number()
+    {
+        // Watheq's test data (WTQ-2026-0004, 2026-12-15): another case's number and the next date.
+        var (masked, values) = DecisionMask.Mask("قررت المحكمة ضم الدعوى للدعوى رقم 450 لسنة 2026 للارتباط، وحددت جلسة 20/1/2027 لنظرهما معاً");
+        Assert.Equal("قررت المحكمة ضم الدعوى للدعوى رقم {رقم1} لسنة {رقم2} للارتباط، وحددت جلسة {تاريخ1} لنظرهما معاً", masked);
+        Assert.Equal(("450", "2026", "20/1/2027"), (values["{رقم1}"], values["{رقم2}"], values["{تاريخ1}"]));
+        Assert.Null(DecisionMask.Restore("المحكمة ضمت القضية لقضية تانية رقم {رقم1} لسنة {رقم2}.", values)); // the date dropped
+        Assert.Equal("المحكمة ضمت القضية لقضية رقم 450 لسنة 2026، والجلسة يوم 20/1/2027.",
+            DecisionMask.Restore("المحكمة ضمت القضية لقضية رقم {رقم1} لسنة {رقم2}، والجلسة يوم {تاريخ1}.", values));
+    }
+
+    [Fact]
     public void The_line_comes_back_with_the_values_only_when_it_kept_every_placeholder()
     {
         var (_, values) = DecisionMask.Mask("بسداد 15000 جنيه خلال 30 يوما من 10/1/2027");
@@ -81,7 +93,7 @@ public sealed class CaseStatusRulesTests
         var said = CaseReply.Render(Case("adjourned", "2027-01-10", "09:00", "تقديم أصل عقد البيع", suggest: true), Texts(), null);
         Assert.Equal(
             "قضية رقم 1520 لسنة 2026 – محكمة القاهرة الجديدة الابتدائية\nجلسة يوم الأربع 9/12/2026:\n" +
-            "اتأجلت لجلسة يوم الأحد 10/1/2027 الساعة 9 الصبح.\nالمطلوب: تقديم أصل عقد البيع\n" +
+            "اتأجلت لجلسة يوم الأحد 10/1/2027 الساعة 9 الصبح.\nفي الجلسة الجاية: تقديم أصل عقد البيع\n" +
             "لو حابب تعرف الخطوة الجاية وإيه الحلول المتاحة، اكتب «أكلم المحامي» وهنوصّلك بيه.", said);
     }
 
@@ -97,6 +109,15 @@ public sealed class CaseStatusRulesTests
     [InlineData("something_new", "اتسجّل قرار في جلستك. للتفاصيل اكتب أكلم المحامي")]
     public void Each_decision_has_its_one_line(string decision, string line) =>
         Assert.Equal(line, CaseReply.Render(Case(decision, "2027-01-10"), Texts(), null).Split('\n')[2]);
+
+    [Fact]
+    public void A_case_reserved_for_judgment_says_nothing_due_at_the_hearing()
+    {
+        // Watheq's live data: 0003, «النطق بالحكم» due on the judgment's day (the court's, not the client's). The owner: «اعمل الاتنين».
+        Assert.Equal("ملف رقم WTQ-2026-0003\nجلسة يوم الأربع 9/12/2026:\nاتحجزت للحكم، والحكم هيصدر يوم الأحد 10/1/2027.",
+            CaseReply.Render(Case("reserved_for_judgment", "2027-01-10", null, "النطق بالحكم", number: null, court: null) with { FileNumber = "WTQ-2026-0003" },
+                Texts(), null));
+    }
 
     [Fact]
     public void A_decision_that_needs_a_next_date_without_one_falls_back() =>
@@ -128,7 +149,7 @@ public sealed class CaseStatusRulesTests
     [Fact]
     public void A_case_with_only_a_next_session_says_it()
     {
-        Assert.Equal("قضية رقم 1520 لسنة 2026 – محكمة القاهرة الجديدة الابتدائية\nالجلسة الجاية يوم الأربع 16/12/2026 الساعة 9 الصبح.\nالمطلوب: تقديم أصل عقد البيع",
+        Assert.Equal("قضية رقم 1520 لسنة 2026 – محكمة القاهرة الجديدة الابتدائية\nالجلسة الجاية يوم الأربع 16/12/2026 الساعة 9 الصبح.\nفي الجلسة الجاية: تقديم أصل عقد البيع",
             CaseReply.Render(Case(null, "2026-12-16", "09:00", "تقديم أصل عقد البيع"), Texts(), null));
     }
 
@@ -183,7 +204,7 @@ internal static class V121Texts
         [CaseTexts.StruckOff] = "القضية اتشطبت.",
         [CaseTexts.Stayed] = "المحكمة وقفت نظر الدعوى مؤقتاً.",
         [CaseTexts.OtherFallback] = "اتسجّل قرار في جلستك. للتفاصيل اكتب أكلم المحامي",
-        [CaseTexts.Requirements] = "المطلوب: {{requirements}}",
+        [CaseTexts.Requirements] = "في الجلسة الجاية: {{requirements}}", // v2 (0094); v1 was «المطلوب: …»
         [CaseTexts.SuggestLawyer] = "لو حابب تعرف الخطوة الجاية وإيه الحلول المتاحة، اكتب «أكلم المحامي» وهنوصّلك بيه.",
         [CaseTexts.Awaiting] = "جلستك كانت يوم {{date}}، والقرار لسه ماتسجّلش. اسأل تاني بكرة، أو اكتب أكلم المحامي",
         [CaseTexts.NoSession] = "مفيش جلسة متسجلة للقضية دي لسه. لو حابب تعرف أكتر، اكتب «أكلم المحامي».",
