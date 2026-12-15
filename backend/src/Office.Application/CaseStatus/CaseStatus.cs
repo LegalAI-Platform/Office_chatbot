@@ -113,14 +113,31 @@ public static class CaseFields
         "last_decision" => CaseField.LastDecision,
         _ => null,
     };
+
+    /// <summary>The AI's code for an item («next_hearing»), as <see cref="From"/> reads it.</summary>
+    public static string Code(CaseField field) => field switch
+    {
+        CaseField.CaseNumber => "case_number",
+        CaseField.NextHearing => "next_hearing",
+        CaseField.LastDecision => "last_decision",
+        _ => field.ToString().ToLowerInvariant(),
+    };
+
+    /// <summary>v1.122: hazem.case_status_sessions.items_told («court,next_hearing»); unknown codes are dropped.</summary>
+    public static IReadOnlyList<CaseField>? Parse(string? stored) =>
+        string.IsNullOrWhiteSpace(stored) ? null : [.. stored.Split(',').Select(From).OfType<CaseField>().Distinct()];
+
+    public static string? Join(IReadOnlyList<CaseField>? items) => items is { Count: > 0 } ? string.Join(",", items.Select(Code)) : null;
 }
 
 /// <summary>
 /// One sender's place in the case question (hazem.case_status_sessions). <see cref="Linked"/>: Watheq knows this sender (a username
-/// sender's phone was matched once). <see cref="Cases"/>: kept only while he picks one of 3 or more.
+/// sender's phone was matched once). <see cref="Cases"/>: kept while he picks one of 3 or more, and while they were just told (v1.122).
+/// <see cref="ItemsTold"/> (v1.122): the items of his case told one by one since his case was told; one asked again goes the usual
+/// way (the office), never the same answer twice.
 /// </summary>
 public sealed record CaseSession(string WaId, CaseStep Step, bool Linked, string? Token, DateTimeOffset? TokenUntil,
-    IReadOnlyList<WatheqCase>? Cases, int Asked, DateTimeOffset UpdatedAt)
+    IReadOnlyList<WatheqCase>? Cases, int Asked, DateTimeOffset UpdatedAt, IReadOnlyList<CaseField>? ItemsTold = null)
 {
     public static CaseSession New(string waId, DateTimeOffset now) => new(waId, CaseStep.None, false, null, null, null, 0, now);
 }
@@ -678,7 +695,7 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
                     : CaseInput.Picked(words, cases);
                 if (index >= 1 && index <= cases.Count)
                 {
-                    await sessions.SaveAsync(s with { Step = CaseStep.Told, Cases = [cases[index - 1]], Asked = 0, UpdatedAt = now }, ct);
+                    await sessions.SaveAsync(s with { Step = CaseStep.Told, Cases = [cases[index - 1]], Asked = 0, UpdatedAt = now, ItemsTold = null }, ct);
                     return await TellAsync([cases[index - 1]], texts, settings, ct, "case picked");
                 }
 
@@ -709,11 +726,14 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
     /// v1.122 (the owner: «قضيتي في محكمة ايه… الحاجات اللي ينفع تتقال له»): his cases were just told and he asks one item of them
     /// («الجلسة الجاية امتى»): only its lines, from the cases told (no call to Watheq, no new text). Null when his cases were not
     /// just told, or Watheq said nothing that answers it («مطلوب مني ايه» with nothing due): his question goes the usual way.
+    /// v1.122 (Ahmed Amin's test, 2026-12-16: «المطلوب ده مطلوب مني انا اوفره ؟» got the requirements line twice): an item already
+    /// told him on its own is never told again: asking it again means he needs a person (the office).
     /// </summary>
     public async Task<Outcome?> FieldAsync(string waId, CaseField field, IReadOnlyDictionary<string, ApprovedText> texts,
         HazemSettings settings, DateTimeOffset now, CancellationToken ct)
     {
-        if (await sessions.LoadAsync(waId, ct) is not { Step: CaseStep.Told, Cases: { Count: > 0 } told } s || now - s.UpdatedAt >= SessionLife)
+        if (await sessions.LoadAsync(waId, ct) is not { Step: CaseStep.Told, Cases: { Count: > 0 } told } s || now - s.UpdatedAt >= SessionLife
+            || s.ItemsTold?.Contains(field) == true)
         {
             return null;
         }
@@ -724,15 +744,8 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
             return null;
         }
 
-        await sessions.SaveAsync(s with { UpdatedAt = now }, ct);
-        var code = field switch
-        {
-            CaseField.CaseNumber => "case_number",
-            CaseField.NextHearing => "next_hearing",
-            CaseField.LastDecision => "last_decision",
-            _ => field.ToString().ToLowerInvariant(),
-        };
-        return await TellAsync(answering, texts, settings, ct, $"case status: {code} told", field);
+        await sessions.SaveAsync(s with { UpdatedAt = now, ItemsTold = [.. s.ItemsTold ?? [], field] }, ct);
+        return await TellAsync(answering, texts, settings, ct, $"case status: {CaseFields.Code(field)} told", field);
     }
 
     /// <summary>«قضيتي وصلت لإيه» or «📁 أنا موكل حالي»: his cases at once while his last check holds (5 minutes), else the question.</summary>
@@ -793,7 +806,7 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
                 };
                 if (found.List.Count == 0)
                 {
-                    await sessions.SaveAsync(held with { Step = CaseStep.Told }, ct);
+                    await sessions.SaveAsync(held with { Step = CaseStep.Told, ItemsTold = null }, ct);
                     return new Outcome([new ReplyStep(CaseTexts.NoCases)], "case status: no cases");
                 }
 
@@ -804,7 +817,7 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
                     return new Outcome([Pick(shown)], $"case status: {found.List.Count} cases, asked which");
                 }
 
-                await sessions.SaveAsync(held with { Step = CaseStep.Told, Cases = found.List }, ct);
+                await sessions.SaveAsync(held with { Step = CaseStep.Told, Cases = found.List, ItemsTold = null }, ct);
                 return await TellAsync(found.List, texts, settings, ct, $"case status: {found.List.Count} case(s) told");
 
             case WatheqAnswer.NoMatch { AttemptsLeft: > 0 } wrong:

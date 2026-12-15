@@ -26,7 +26,7 @@ public sealed class OpenAiIntentClassifier(HttpClient http, IOptions<HazemOption
     public const string PromptVersionV2 = "classify-v27";
 
     /// <summary>TASK 20 (v1.84): the prompt while hazem.urf_case_said is on too (the Urfi case as one list).</summary>
-    public const string PromptVersionCaseSaid = "classify-v35"; // v1.122: v34 and case_field (the one item of his case he asks)
+    public const string PromptVersionCaseSaid = "classify-v36"; // v1.122: v34 and case_field (v35), a question about an item's meaning is null (v36)
     public const string StubEnabledKey = "ai.stub_enabled";
     public const string StubBaseUrlKey = "ai.stub_base_url";
 
