@@ -173,6 +173,37 @@ public sealed partial class BookingFlowTests
     }
 
     [Fact]
+    public async Task V122_his_words_picking_the_current_client_button_ask_the_digits()
+    {
+        // the server, 2026-12-15: «كنت عايز اعرف تفاصيل قضيتي» under the welcome was read as «📁 أنا موكل حالي» (B-32) and went
+        // to the office (v1.116) without the case question
+        TestersOnly(Number, Found(Adjourned));
+        ClientButtonOn();
+        _script["انا احمد كنت عايز اعرف تفاصيل قضيتي"] = new("existing_matter", null, "unknown", null, 0.8, Picked: 3);
+        var welcome = await Say("السلام عليكم");
+        Assert.Equal("sv:client", welcome.Actions[^1].Interactive!.Choices[2].Id);
+
+        var d = await Say("انا احمد كنت عايز اعرف تفاصيل قضيتي");
+        Assert.Equal([CaseTexts.AskLast4], Keys(d));
+        Assert.Empty(d.Effects!.Tasks);
+        Assert.Equal([CaseTexts.Reply], Keys(await Say("1234")));
+    }
+
+    [Fact]
+    public async Task V122_the_same_words_from_a_sender_not_on_the_list_go_to_the_office_as_before()
+    {
+        TestersOnly(Hidden, Found(Adjourned));
+        ClientButtonOn();
+        _script["انا احمد كنت عايز اعرف تفاصيل قضيتي"] = new("existing_matter", null, "unknown", null, 0.8, Picked: 3);
+        await Say("السلام عليكم");
+
+        var d = await Say("انا احمد كنت عايز اعرف تفاصيل قضيتي");
+        Assert.Contains(TextKeys.ExistingClientFollow, Keys(d));
+        Assert.Equal(PendingTask.ExistingClientMessage, Assert.Single(d.Effects!.Tasks).Kind);
+        Assert.Equal(0, _watheq!.ReadyCalls);
+    }
+
+    [Fact]
     public async Task V122_watheq_not_ready_a_tester_is_never_asked_his_digits()
     {
         TestersOnly(Number, Found(Adjourned));

@@ -589,7 +589,18 @@ public sealed class HazemResponder(
                 }
                 else if (row.IsClient)
                 {
-                    flow.FollowMatter(); // v1.116: «📁 أنا موكل حالي»
+                    // v1.122 (Ahmed Amin's test on the server: «كنت عايز اعرف تفاصيل قضيتي» under the welcome was read as
+                    // «📁 أنا موكل حالي», B-32, and went to the office): his words picking that button, or the button on a first
+                    // contact, ask the case question as the button itself does; Watheq not ready, or the question off: v1.116.
+                    if (caseOn && await caseStatus!.StartAsync(turn.WaId, texts, settings, now, ct) is { Unavailable: false } asked)
+                    {
+                        plan.Steps.AddRange(asked.Steps);
+                        caseNotes.Add(asked.Note);
+                    }
+                    else
+                    {
+                        flow.FollowMatter(); // v1.116: «📁 أنا موكل حالي»
+                    }
                 }
                 else
                 {
