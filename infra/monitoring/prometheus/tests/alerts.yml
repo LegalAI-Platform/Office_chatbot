@@ -8,6 +8,7 @@ rule_files:
   - ../rules/apps.yml
   - ../rules/logs.yml
   - ../rules/monitoring.yml
+  - ../rules/watheq.yml
 
 evaluation_interval: 15s
 
@@ -212,3 +213,55 @@ tests:
               summary: 'Prometheus cannot read node'
               description: 'The exporter or service (node-exporter:9100) has not answered for 5 minutes, so its numbers are missing and the alerts built on them do not work.'
               runbook_url: https://github.com/LegalAI-Platform/Office_chatbot/blob/main/docs/runbooks/monitoring.md#targetdown
+
+  # ---------- Watheq (2026-12-15): not ready while its containers run; nothing on a machine without Watheq ----------
+  - interval: 15s
+    input_series:
+      - series: 'probe_success{job="probe",service="watheq",system="watheq",target="http://watheq-nginx/api/health/ready"}'
+        values: '0x40'
+      - series: 'docker_container_status_uptime_ns{job="docker",service="backend",system="watheq",container="watheq-backend-1",container_status="running",oneoff="False"}'
+        values: '1e12x40'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: WatheqDown
+        exp_alerts:
+          - exp_labels: { severity: warning, job: probe, service: watheq, system: watheq, target: "http://watheq-nginx/api/health/ready" }
+            exp_annotations:
+              summary: 'Watheq is not ready'
+              description: 'Its /api/health/ready does not answer «ready» through its nginx: its backend, database, Redis or documents. The office cannot open its cases.'
+              runbook_url: https://github.com/LegalAI-Platform/Office_chatbot/blob/main/docs/runbooks/watheq.md
+
+  - interval: 15s
+    input_series:
+      - series: 'probe_success{job="probe",service="watheq",system="watheq",target="http://watheq-nginx/api/health/ready"}'
+        values: '0x40'
+      - series: 'probe_success{job="probe_public",service="watheq",system="watheq",target="https://watheq.hazem-office.tech/"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: WatheqDown
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: WatheqPublicDown
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: PublicEndpointDown
+        exp_alerts: []
+
+  # ---------- A stopped Watheq container is Watheq's alert, never Hazem's ContainerExited (both have a redis) ----------
+  - interval: 15s
+    input_series:
+      - series: 'docker_container_status_exitcode{job="docker",service="redis",system="watheq",container="watheq-redis-1",container_status="exited",oneoff="False"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ContainerExited
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: WatheqContainerExited
+        exp_alerts:
+          - exp_labels: { severity: warning, system: watheq, service: redis }
+            exp_annotations:
+              summary: 'Watheq''s container redis is stopped'
+              description: 'It exited with code 1 and did not come back. Its logs: Grafana (Hazem · Logs, system watheq), or watheq.sh logs redis.'
+              runbook_url: https://github.com/LegalAI-Platform/Office_chatbot/blob/main/docs/runbooks/watheq.md

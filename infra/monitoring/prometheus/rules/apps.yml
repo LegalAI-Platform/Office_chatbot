@@ -80,7 +80,7 @@ groups:
     rules:
       # From outside, through Cloudflare and the Named Tunnel: as Meta (wa.) and a visitor (the landing page) reach it.
       - alert: PublicEndpointDown
-        expr: probe_success{job="probe_public"} == 0
+        expr: probe_success{job="probe_public", system!="watheq"} == 0 # Watheq's: watheq.yml
         for: 3m
         labels: { severity: critical }
         annotations:

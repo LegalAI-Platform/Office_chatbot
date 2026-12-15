@@ -30,6 +30,26 @@
   "templating": {
     "list": [
       {
+        "name": "system",
+        "label": "System",
+        "type": "custom",
+        "query": "hazem,watheq",
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "options": [],
+        "description": "Hazem, or Watheq (the office's case system, on the same server since 2026-12-15)."
+      },
+      {
         "name": "service",
         "label": "Service",
         "type": "query",
@@ -118,7 +138,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum(count_over_time({service=~\"$service\"} [1h]))",
+          "expr": "sum(count_over_time({system=~\"$system\", service=~\"$service\"} [1h]))",
           "legendFormat": "__auto",
           "range": false,
           "instant": true,
@@ -188,7 +208,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum(count_over_time({service=~\"$service\"} |~ \"(?i)(error|fatal|panic|exception)\" [1h]))",
+          "expr": "sum(count_over_time({system=~\"$system\", service=~\"$service\"} |~ \"(?i)(error|fatal|panic|exception)\" [1h]))",
           "legendFormat": "__auto",
           "range": false,
           "instant": true,
@@ -593,7 +613,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (service) (count_over_time({service=~\"$service\"} [$__auto]))",
+          "expr": "sum by (service) (count_over_time({system=~\"$system\", service=~\"$service\"} [$__auto]))",
           "legendFormat": "{{service}}",
           "range": true,
           "instant": false,
@@ -672,7 +692,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (service) (count_over_time({service=~\"$service\"} |~ \"(?i)(error|fatal|panic|exception)\" [$__auto]))",
+          "expr": "sum by (service) (count_over_time({system=~\"$system\", service=~\"$service\"} |~ \"(?i)(error|fatal|panic|exception)\" [$__auto]))",
           "legendFormat": "{{service}}",
           "range": true,
           "instant": false,
@@ -763,7 +783,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "{service=~\"$service\"} |~ \"(?i)$search\"",
+          "expr": "{system=~\"$system\", service=~\"$service\"} |~ \"(?i)$search\"",
           "legendFormat": "__auto",
           "range": true,
           "instant": false,

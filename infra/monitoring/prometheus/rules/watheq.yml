@@ -1,0 +1,38 @@
+# Watheq, the office's case system, on the same server since 2026-12-15 (its own compose project; docs/runbooks/watheq.md).
+# Not client-facing like Hazem, so warnings only. Each rule waits for Watheq's own containers to exist: on a machine
+# without Watheq (a developer's PC, the CI) nothing fires.
+groups:
+  - name: watheq
+    rules:
+      - alert: WatheqDown
+        expr: |
+          probe_success{job="probe", service="watheq"} == 0
+            and on() count(docker_container_status_uptime_ns{system="watheq"}) > 0
+        for: 3m
+        labels: { severity: warning }
+        annotations:
+          summary: 'Watheq is not ready'
+          description: 'Its /api/health/ready does not answer «ready» through its nginx: its backend, database, Redis or documents. The office cannot open its cases.'
+          runbook_url: https://github.com/LegalAI-Platform/Office_chatbot/blob/main/docs/runbooks/watheq.md
+
+      - alert: WatheqPublicDown
+        expr: |
+          probe_success{job="probe_public", system="watheq"} == 0
+            and on() count(docker_container_status_uptime_ns{system="watheq"}) > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: '{{ $labels.target }} does not open from outside'
+          description: 'Watheq inside may be fine (WatheqDown says): the tunnel''s route, the edge or Cloudflare.'
+          runbook_url: https://github.com/LegalAI-Platform/Office_chatbot/blob/main/docs/runbooks/watheq.md
+
+      - alert: WatheqContainerExited
+        expr: |
+          max by (service) (docker_container_status_exitcode{system="watheq", container_status=~"exited|dead", oneoff!="True",
+            service=~"nginx|frontend|backend|celery|db|minio|redis"} >= 0)
+        for: 2m
+        labels: { severity: warning, system: watheq }
+        annotations:
+          summary: 'Watheq''s container {{ $labels.service }} is stopped'
+          description: 'It exited with code {{ $value | printf "%.0f" }} and did not come back. Its logs: Grafana (Hazem · Logs, system watheq), or watheq.sh logs {{ $labels.service }}.'
+          runbook_url: https://github.com/LegalAI-Platform/Office_chatbot/blob/main/docs/runbooks/watheq.md
