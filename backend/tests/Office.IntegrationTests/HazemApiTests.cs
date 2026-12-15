@@ -386,6 +386,10 @@ public sealed class HazemApiTests(TestDatabase db) : IAsyncLifetime
             Assert.Equal((Office.Application.CaseStatus.CaseStep.None, (string?)null, true), (s!.Step, s.Token, s.Linked));
             Assert.Null(s.Cases);
 
+            // v1.122 (migration 0096): his cases just told
+            await store.SaveAsync(s with { Step = Office.Application.CaseStatus.CaseStep.Told }, Ct);
+            Assert.Equal(Office.Application.CaseStatus.CaseStep.Told, (await store.LoadAsync(wa, Ct))!.Step);
+
             await store.SaveAsync(new(hidden, Office.Application.CaseStatus.CaseStep.AskPhone, false, null, null, null, 1, at), Ct);
             Assert.Equal(Office.Application.CaseStatus.CaseStep.AskPhone, (await store.LoadAsync(hidden, Ct))!.Step);
         }

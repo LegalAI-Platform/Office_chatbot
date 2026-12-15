@@ -710,6 +710,7 @@ public sealed class HazemResponder(
                         flow.RespondToUrf(null); // v1.90: the AI could not read them: the ages the code found, as before
                     }
                     else if (caseOn && classification is { Intent: Intent.ExistingMatter, IsFallback: false }
+                             && !await caseStatus!.ToldLatelyAsync(turn.WaId, now, ct) // v1.122: told once, then the usual way
                              && await caseStatus!.StartAsync(turn.WaId, texts, settings, now, ct) is { Unavailable: false } asked)
                     {
                         // v1.121 (B-04.1): «قضيتي وصلت لإيه»: his cases from Watheq once he proves who he is; Watheq not answering

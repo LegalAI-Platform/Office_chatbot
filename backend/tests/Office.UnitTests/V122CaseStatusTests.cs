@@ -203,6 +203,59 @@ public sealed partial class BookingFlowTests
         Assert.Equal(0, _watheq!.ReadyCalls);
     }
 
+    /// <summary>The server, 2026-12-15: his case told, then two messages about it, each answered with his case again.</summary>
+    private async Task CaseTold()
+    {
+        TestersOnly(Number, Found(Adjourned));
+        _texts[TextKeys.Thanks] = new ApprovedText(TextKeys.Thanks, 1, "العفو، تحت أمرك 🙏", 300, true);
+        _script["ايه ده ازاي حصل كده"] = new("existing_matter", null, "unknown", null, 0.8);
+        _script["انت بتعيد الكلام تاني ليه انتوا مكتب مش كويس"] = new("existing_matter", null, "unknown", null, 0.8);
+        _script["شكرا"] = new("thanks_or_closing", null, "unknown", null, 1.0);
+        await Say("السلام عليكم");
+        await Say("قضيتي وصلت لإيه");
+        Assert.Equal([CaseTexts.Reply], Keys(await Say("1234")));
+    }
+
+    [Fact]
+    public async Task V122_words_about_his_case_after_it_was_told_go_to_the_office_not_the_case_again()
+    {
+        await CaseTold();
+        var calls = _watheq!.CasesCalls + _watheq.Verified.Count;
+
+        var d = await Say("ايه ده ازاي حصل كده");
+        Assert.DoesNotContain(CaseTexts.Reply, Keys(d));
+        Assert.Contains(TextKeys.ExistingMatter, Keys(d));
+        Assert.Equal(PendingTask.ExistingClientMessage, Assert.Single(d.Effects!.Tasks).Kind);
+
+        Assert.DoesNotContain(CaseTexts.Reply, Keys(await Say("انت بتعيد الكلام تاني ليه انتوا مكتب مش كويس")));
+        Assert.Equal(calls, _watheq.CasesCalls + _watheq.Verified.Count); // Watheq not asked again
+    }
+
+    [Fact]
+    public async Task V122_thanks_after_his_case_is_answered_as_thanks()
+    {
+        await CaseTold();
+        var d = await Say("شكرا");
+        Assert.DoesNotContain(CaseTexts.Reply, Keys(d));
+        Assert.Contains(TextKeys.Thanks, Keys(d));
+    }
+
+    [Fact]
+    public async Task V122_half_an_hour_later_asking_again_asks_the_digits_again()
+    {
+        await CaseTold();
+        _now = _now.AddMinutes(31);
+        Assert.Equal([CaseTexts.AskLast4], Keys(await Say("قضيتي وصلت لإيه")));
+    }
+
+    [Fact]
+    public async Task V122_the_current_client_button_still_tells_his_case_again()
+    {
+        await CaseTold();
+        ClientButtonOn();
+        Assert.Equal([CaseTexts.Reply], Keys(await Press("sv:client")));
+    }
+
     [Fact]
     public async Task V122_watheq_not_ready_a_tester_is_never_asked_his_digits()
     {
