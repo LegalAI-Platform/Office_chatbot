@@ -188,7 +188,10 @@ public sealed class BookingStore(HazemDbContext db, TimeProvider clock) : IBooki
     public async Task UrgentStepAsync(Guid personId, string key, string type, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
-        var week = now.AddDays(-7);
+        // v1.122: the week by the database's clock, the one created_at is written with (now() by default). The app's clock is the
+        // same in production; in the tests it runs ahead (TestWeek), and on a Wednesday morning in Cairo it is more than a week
+        // ahead, so the call's own task was not found and a second one was opened (UrgentApiTests failing there, CI included).
+        var week = (await db.Database.SqlQuery<DateTimeOffset>($"""SELECT now() AS "Value" """).SingleAsync(ct)).AddDays(-7);
         string[] steps = [.. PendingTask.UrgentCallSteps];
         var task = await db.StaffTasks.AsNoTracking()
             .Where(t => t.PersonId == personId && steps.Contains(t.Type) && t.CreatedAt >= week)
