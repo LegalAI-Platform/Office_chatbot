@@ -34,6 +34,17 @@ modules:
       fail_if_body_not_matches_regexp: ["Healthy"]
 
   # Chatwoot's /api: its version (the same check as its container's).
+  # Watheq's /api/health/ready: {"status":"ready",…} once its database, Redis and documents answer
+  http_watheq_ready:
+    prober: http
+    timeout: 10s
+    http:
+      preferred_ip_protocol: ip4
+      ip_protocol_fallback: false
+      follow_redirects: false
+      valid_status_codes: [200]
+      fail_if_body_not_matches_regexp: ['"status":"ready"']
+
   http_chatwoot:
     prober: http
     timeout: 10s

@@ -14,15 +14,38 @@ discovery.docker "containers" {
   host             = "tcp://docker-proxy:2375"
   refresh_interval = "15s"
 
+  // compose's containers only; which projects is the relabel's keep rule below
   filter {
     name   = "label"
-    values = ["com.docker.compose.project=" + sys.env("COMPOSE_PROJECT_NAME")]
+    values = ["com.docker.compose.project"]
   }
 }
 
 // Each stream is known by its compose service (api, n8n, postgres…), its container and stdout/stderr.
+// 2026-12-15: this project's and Watheq's (the office's case system, its own compose project on the same server,
+// docs/runbooks/watheq.md), told apart by system (hazem / watheq): both have a redis. Watheq's lines pass the same masks.
 discovery.relabel "containers" {
   targets = []
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    regex         = sys.env("COMPOSE_PROJECT_NAME") + "|watheq"
+    action        = "keep"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    regex         = "watheq"
+    target_label  = "system"
+    replacement   = "watheq"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    regex         = sys.env("COMPOSE_PROJECT_NAME")
+    target_label  = "system"
+    replacement   = "hazem"
+  }
 
   rule {
     source_labels = ["__meta_docker_container_label_com_docker_compose_service"]

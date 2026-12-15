@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Hazem's Grafana dashboards (v1.109), as code: this file writes infra/monitoring/grafana/dashboards/*.json.
 
-    python3 infra/monitoring/grafana/make-dashboards.py           write the 6 dashboards
+    python3 infra/monitoring/grafana/make-dashboards.py           write the 7 dashboards
     python3 infra/monitoring/grafana/make-dashboards.py --check   fail if a committed JSON differs from what this writes (CI)
 
-Change a dashboard here, run it, commit both. One look for all six: a row of status tiles, a row of key numbers, then the
+Change a dashboard here, run it, commit both. One look for all seven: a row of status tiles, a row of key numbers, then the
 graphs; the same sizes, units and thresholds everywhere (the thresholds are the alert rules' own). English only.
 """
 import json
@@ -18,7 +18,8 @@ LOKI = {"type": "loki", "uid": "loki"}
 STREAM = "/api/panel/alerts/stream"
 TURNS = "/api/hazem/turns"
 PANEL_ROUTES = f'job="api",http_route=~"/api/panel/.+",http_route!="{STREAM}"'
-RUN = 'container_status="running",oneoff="False"'
+RUN = 'container_status="running",oneoff="False",system!="watheq"'  # Hazem's own (older samples have no system)
+RUN_ALL = 'container_status="running",oneoff="False"'  # Hazem's and Watheq's (2026-12-15)
 
 # ---------------------------------------------------------------- the look
 UP, DOWN = "semi-dark-green", "semi-dark-red"
@@ -306,7 +307,7 @@ b.add(graph("API requests by status", [q(REQ_BY_STATUS, "{{status}}")], "reqps",
 boards["overview.json"] = b
 
 # ================================================================ Server & containers
-b = Board("hazem-host", "Hazem · Server & Containers", "The server (2 vCPU, 8 GB) and every container: CPU, memory, disk, network, state.", ["server"])
+b = Board("hazem-host", "Hazem · Server & Containers", "The server (2 vCPU, 8 GB) and every Hazem container: CPU, memory, disk, network, state. Watheq's: Hazem · Resources.", ["server"])
 b.row("Server")
 b.add(kpi("CPU", [q(CPU)], "percent", steps(OK, (70, WARN), (85, BAD)), "", 0), 4, KPI_H)
 b.add(kpi("Memory", [q(MEM)], "percent", steps(OK, (80, WARN), (90, BAD)), "", 0), 4, KPI_H)
@@ -326,9 +327,9 @@ b.add(graph("Disk I/O", [q("sum(rate(node_disk_read_bytes_total[$__rate_interval
                          q("sum(rate(node_disk_written_bytes_total[$__rate_interval]))", "written")], "Bps"), 12, GRAPH_H)
 b.row("Containers")
 b.add(table("Containers", [
-    q('max by (service, container_status) (docker_container_status_exitcode{oneoff="False"})', instant=True, fmt="table"),
-    q('max by (service, health_status) (docker_container_health_failing_streak{oneoff="False"})', instant=True, fmt="table"),
-    q('max by (service) (increase(docker_container_status_restart_count{oneoff="False"}[24h]))', instant=True, fmt="table"),
+    q('max by (service, container_status) (docker_container_status_exitcode{oneoff="False",system!="watheq"})', instant=True, fmt="table"),
+    q('max by (service, health_status) (docker_container_health_failing_streak{oneoff="False",system!="watheq"})', instant=True, fmt="table"),
+    q('max by (service) (increase(docker_container_status_restart_count{oneoff="False",system!="watheq"}[24h]))', instant=True, fmt="table"),
     q(f'sum by (service) (docker_container_cpu_usage_percent{{{RUN},cpu="cpu-total"}})', instant=True, fmt="table"),
     q(f'sum by (service) (docker_container_mem_usage{{{RUN}}})', instant=True, fmt="table"),
     q(f'max by (service) (docker_container_mem_usage_percent{{{RUN}}})', instant=True, fmt="table")],
@@ -501,17 +502,105 @@ b.add(graph("Storage disk I/O", [q('sum(rate(docker_container_blkio_io_service_b
             "Bps"), 24, GRAPH_H)
 boards["apps.json"] = b
 
+# ================================================================ Resources: Hazem and Watheq (2026-12-15)
+def per_system(metric, sel=RUN_ALL):
+    """Summed by system (hazem / watheq). Samples from before the label existed are Hazem's."""
+    return f'sum by (system) (label_replace({metric}{{{sel}}}, "system", "hazem", "system", ""))'
+
+
+CPU_SYS = per_system("docker_container_cpu_usage_percent", RUN_ALL + ',cpu="cpu-total"') + " / 2"  # % of the server's 2 CPUs
+MEM_SYS = per_system("docker_container_mem_usage")
+W = 'system="watheq"'
+H = 'system!="watheq"'
+b = Board("hazem-resources", "Hazem · Resources: Hazem & Watheq",
+          "The server is shared since 2026-12-15: Hazem and Watheq (the office's case system, its own compose project). "
+          "What each one takes of the CPU and the memory, against its ceilings (docs/runbooks/watheq.md).",
+          ["server", "watheq"], "now-24h")
+b.row("Now")
+b.add(kpi("Hazem CPU", [q(f'sum(docker_container_cpu_usage_percent{{{RUN_ALL},{H},cpu="cpu-total"}}) / 2')], "percent",
+          steps(OK, (60, WARN), (85, BAD)), "Of the whole server (2 CPUs).", 1), 4, KPI_H)
+b.add(kpi("Watheq CPU", [q(f'sum(docker_container_cpu_usage_percent{{{RUN_ALL},{W},cpu="cpu-total"}}) / 2')], "percent",
+          steps(OK, (30, WARN), (50, BAD)), "Of the whole server (2 CPUs). Its ceilings add up to more, but Hazem comes first (cpu_shares).", 1), 4, KPI_H)
+b.add(kpi("Hazem memory", [q(f'sum(docker_container_mem_usage{{{RUN_ALL},{H}}})')], "bytes",
+          steps(OK, (4.5e9, WARN), (5.5e9, BAD)), "Every Hazem container, the monitoring included.", 2), 4, KPI_H)
+b.add(kpi("Watheq memory", [q(f'sum(docker_container_mem_usage{{{RUN_ALL},{W}}})')], "bytes",
+          steps(OK, (2.5e9, WARN), (3e9, BAD)), "Its ceilings add up to about 3.1 GB.", 2), 4, KPI_H)
+b.add(kpi("Hazem of its ceilings", [q(f'100 * sum(docker_container_mem_usage{{{RUN_ALL},{H}}}) / sum(docker_container_mem_limit{{{RUN_ALL},{H}}} < 7e9)')],
+          "percent", steps(OK, (70, WARN), (85, BAD)), "Memory used of the mem_limits added up (containers without one left out).", 0), 4, KPI_H)
+b.add(kpi("Watheq of its ceilings", [q(f'100 * sum(docker_container_mem_usage{{{RUN_ALL},{W}}}) / sum(docker_container_mem_limit{{{RUN_ALL},{W}}})')],
+          "percent", steps(OK, (70, WARN), (85, BAD)), "Memory used of its mem_limits added up.", 0), 4, KPI_H)
+b.add(tile("Watheq ready", 'max(probe_success{job="probe",service="watheq"})', "Its /api/health/ready through its nginx: database, Redis and documents."), 4, TILE_H)
+b.add(tile("watheq.hazem-office.tech", 'max(probe_success{job="probe_public",system="watheq"})', "From outside: Cloudflare, the tunnel and Hazem's edge."), 4, TILE_H)
+b.add(kpi("Server memory used", [q(MEM)], "percent", steps(OK, (80, WARN), (90, BAD)), "Both systems and the rest of the server.", 0), 4, TILE_H)
+b.add(kpi("Server CPU", [q(CPU)], "percent", steps(OK, (70, WARN), (85, BAD)), "Both systems and the rest of the server.", 0), 4, TILE_H)
+b.add(kpi("Watheq containers running", [q(f'count(docker_container_status_uptime_ns{{{RUN_ALL},{W}}})')], "short",
+          steps(BAD, (7, OK)), "Of its 7: nginx, frontend, backend, celery, db, minio, redis.", 0, graph=False), 4, TILE_H)
+b.add(kpi("Watheq restarts (24h)", [q(f'sum(increase(docker_container_status_restart_count{{oneoff="False",{W}}}[24h])) or vector(0)')], "short",
+          steps(OK, (1, WARN), (3, BAD)), "", 0, graph=False), 4, TILE_H)
+b.row("Share of the server")
+b.add(graph("CPU by system", [q(CPU_SYS, "{{system}}")], "percent", stack=True, mx=100, legend="table", calcs=("mean", "max", "lastNotNull"),
+            desc="Of the whole server (2 CPUs), stacked."), 12, GRAPH_H)
+b.add(graph("Memory by system", [q(MEM_SYS, "{{system}}")], "bytes", stack=True, legend="table", calcs=("mean", "max", "lastNotNull"),
+            desc="Stacked; the server has 7.75 GB."), 12, GRAPH_H)
+b.add(table("Over the time range", [
+    q(f"avg_over_time(({CPU_SYS})[$__range:1m])", instant=True, fmt="table"),
+    q(f"max_over_time(({CPU_SYS})[$__range:1m])", instant=True, fmt="table"),
+    q(f"avg_over_time(({MEM_SYS})[$__range:1m])", instant=True, fmt="table"),
+    q(f"max_over_time(({MEM_SYS})[$__range:1m])", instant=True, fmt="table")],
+    "What each system took over the range picked at the top (24 hours by default; pick 7 or 30 days to compare).",
+    organize={"excludeByName": {"Time": True},
+              "renameByName": {"system": "System", "Value #A": "CPU (avg)", "Value #B": "CPU (peak)",
+                               "Value #C": "Memory (avg)", "Value #D": "Memory (peak)"}},
+    columns=[column("CPU (avg)", unit="percent", decimals=1), column("CPU (peak)", unit="percent", decimals=1),
+             column("Memory (avg)", unit="bytes", decimals=2), column("Memory (peak)", unit="bytes", decimals=2)],
+    sort=("System", False)), 24, 5)
+b.row("Watheq's containers")
+b.add(graph("Watheq CPU by container", [q(f'sum by (service) (docker_container_cpu_usage_percent{{{RUN_ALL},{W},cpu="cpu-total"}})', "{{service}}")],
+            "percent", legend="table", calcs=("mean", "max", "lastNotNull"), desc="100% = one CPU (the server has 2)."), 12, 9)
+b.add(graph("Watheq memory by container", [q(f'sum by (service) (docker_container_mem_usage{{{RUN_ALL},{W}}})', "{{service}}")],
+            "bytes", legend="table", calcs=("mean", "max", "lastNotNull")), 12, 9)
+b.add(table("Watheq containers", [
+    q(f'max by (service, container_status) (docker_container_status_exitcode{{oneoff="False",{W}}})', instant=True, fmt="table"),
+    q(f'sum by (service) (docker_container_cpu_usage_percent{{{RUN_ALL},{W},cpu="cpu-total"}})', instant=True, fmt="table"),
+    q(f'sum by (service) (docker_container_mem_usage{{{RUN_ALL},{W}}})', instant=True, fmt="table"),
+    q(f'max by (service) (docker_container_mem_limit{{{RUN_ALL},{W}}})', instant=True, fmt="table"),
+    q(f'max by (service) (docker_container_mem_usage_percent{{{RUN_ALL},{W}}})', instant=True, fmt="table")],
+    "Each Watheq container: its state, CPU (100% = one CPU), memory, its ceiling, and memory of the ceiling.",
+    organize={"excludeByName": {"Time": True, "Value #A": True},
+              "indexByName": {"service": 0, "container_status": 1, "Value #B": 2, "Value #C": 3, "Value #D": 4, "Value #E": 5},
+              "renameByName": {"service": "Service", "container_status": "State", "Value #B": "CPU", "Value #C": "Memory",
+                               "Value #D": "Ceiling", "Value #E": "Memory of ceiling"}},
+    columns=[column("State", cell={"type": "color-text"}, mappings=words({"running": OK, "exited": BAD, "dead": BAD,
+                                                                          "restarting": WARN, "created": "blue"}), width=110),
+             column("CPU", unit="percent", decimals=1, width=100),
+             column("Memory", unit="bytes", decimals=0, width=110),
+             column("Ceiling", unit="bytes", decimals=0, width=110),
+             column("Memory of ceiling", unit="percent", decimals=0,
+                    cell={"type": "gauge", "mode": "basic", "valueDisplayMode": "text"}, thresholds=steps(OK, (80, WARN), (90, BAD)))],
+    sort=("Service", False)), 24, 9)
+b.row("Both, by container")
+b.add(bars("Memory by container", [q(f'sort_desc(sum by (system, service) (label_replace(docker_container_mem_usage{{{RUN_ALL}}}, "system", "hazem", "system", "")))',
+                                     "{{system}} · {{service}}", instant=True)], "bytes",
+           "Every container of both systems, the biggest first."), 12, 14)
+b.add(bars("CPU by container", [q(f'sort_desc(sum by (system, service) (label_replace(docker_container_cpu_usage_percent{{{RUN_ALL},cpu="cpu-total"}}, "system", "hazem", "system", "")))',
+                                  "{{system}} · {{service}}", instant=True)], "percent",
+           "100% = one CPU (the server has 2)."), 12, 14)
+boards["resources.json"] = b
+
 # ================================================================ Logs
 b = Board("hazem-logs", "Hazem · Logs", "Every container's log for 7 days, phone numbers, passwords and keys masked before they are kept.", ["logs"], "now-1h")
+b.var({"name": "system", "label": "System", "type": "custom", "query": "hazem,watheq", "multi": True, "includeAll": True, "allValue": ".*",
+       "current": {"selected": True, "text": ["All"], "value": ["$__all"]},
+       "options": [], "description": "Hazem, or Watheq (the office's case system, on the same server since 2026-12-15)."})
 b.var({"name": "service", "label": "Service", "type": "query", "datasource": LOKI,
        "query": {"label": "service", "stream": "", "type": 1, "refId": "LokiVariableQueryEditor-VariableQuery"},
        "definition": "label_values(service)", "refresh": 2, "multi": True, "includeAll": True, "allValue": ".+",
        "current": {"selected": True, "text": ["All"], "value": ["$__all"]}, "sort": 1, "options": []})
 b.var({"name": "search", "label": "Search", "type": "textbox", "query": "", "current": {"text": "", "value": ""}, "options": []})
 b.row("Volume")
-b.add(kpi("Lines (1h)", [q('sum(count_over_time({service=~"$service"} [1h]))', instant=True, ds=LOKI)], "short", steps("blue"),
+b.add(kpi("Lines (1h)", [q('sum(count_over_time({system=~"$system", service=~"$service"} [1h]))', instant=True, ds=LOKI)], "short", steps("blue"),
           "", 0, graph=False), 4, KPI_H)
-b.add(kpi("Error lines (1h)", [q('sum(count_over_time({service=~"$service"} |~ "(?i)(error|fatal|panic|exception)" [1h]))', instant=True, ds=LOKI)],
+b.add(kpi("Error lines (1h)", [q('sum(count_over_time({system=~"$system", service=~"$service"} |~ "(?i)(error|fatal|panic|exception)" [1h]))', instant=True, ds=LOKI)],
           "short", steps(OK, (50, WARN), (500, BAD)), "error, fatal, panic or exception.", 0, graph=False), 4, KPI_H)
 b.add(kpi("Lines with a number (24h)", [q(first_lines("loki_process_custom_log_lines_with_phone_total", "24h"))], "short", steps(OK, (1, BAD)),
           "Masked before Loki, but Docker keeps the line: the night's log-scan fails (LogsHavePhoneNumber).", 0, graph=False), 4, KPI_H)
@@ -520,12 +609,12 @@ b.add(kpi("Lines with a key (24h)", [q(first_lines("loki_process_custom_log_line
 b.add(kpi("Dropped lines (24h)", [q('sum(increase(loki_write_dropped_entries_total{job="alloy"}[24h])) or vector(0)')], "short",
           steps(OK, (1, WARN), (100, BAD)), "Lines Alloy could not send to Loki.", 0, graph=False), 4, KPI_H)
 b.add(tile("Loki", 'max(up{job="loki"})', "Loki answers Prometheus."), 4, KPI_H)
-b.add(graph("Lines by service", [q('sum by (service) (count_over_time({service=~"$service"} [$__auto]))', "{{service}}", ds=LOKI)], "short",
+b.add(graph("Lines by service", [q('sum by (service) (count_over_time({system=~"$system", service=~"$service"} [$__auto]))', "{{service}}", ds=LOKI)], "short",
             stack=True, legend="table", calcs=("sum",)), 12, GRAPH_H)
-b.add(graph("Error lines by service", [q('sum by (service) (count_over_time({service=~"$service"} |~ "(?i)(error|fatal|panic|exception)" [$__auto]))',
+b.add(graph("Error lines by service", [q('sum by (service) (count_over_time({system=~"$system", service=~"$service"} |~ "(?i)(error|fatal|panic|exception)" [$__auto]))',
                                          "{{service}}", ds=LOKI)], "short", stack=True, legend="table", calcs=("sum",)), 12, GRAPH_H)
 b.row("Lines")
-b.add(logs("Logs", '{service=~"$service"} |~ "(?i)$search"'), 24, 18)
+b.add(logs("Logs", '{system=~"$system", service=~"$service"} |~ "(?i)$search"'), 24, 18)
 boards["logs.json"] = b
 
 

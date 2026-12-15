@@ -39,6 +39,16 @@ scrape_configs:
         target_label: container
       - source_labels: [com_docker_compose_oneoff]
         target_label: oneoff
+      # 2026-12-15: which system the container belongs to, Hazem or Watheq (its own compose project on the same server).
+      # Both have a redis, so a service alone no longer names one container.
+      - source_labels: [com_docker_compose_project]
+        regex: .+
+        target_label: system
+        replacement: hazem
+      - source_labels: [com_docker_compose_project]
+        regex: watheq
+        target_label: system
+        replacement: watheq
       - regex: com_docker_compose_(service|project|oneoff)|container_name|container_id|engine_host|server_version
         action: labeldrop
 
@@ -100,6 +110,9 @@ scrape_configs:
         labels: { service: chatwoot, module: http_chatwoot }
       - targets: ["http://garage:3903/health"]
         labels: { service: garage, module: http_2xx }
+      # 2026-12-15: Watheq, through its own nginx on watheq_link (its database, Redis and documents answer, or not ready)
+      - targets: ["http://watheq-nginx/api/health/ready"]
+        labels: { service: watheq, system: watheq, module: http_watheq_ready }
     relabel_configs: &probe_relabel
       - source_labels: [module]
         target_label: __param_module
@@ -122,6 +135,8 @@ scrape_configs:
         labels: { service: edge, scope: public, module: http_ok }
       - targets: ["https://hazem-office.tech/"]
         labels: { service: web, scope: public, module: http_2xx }
+      - targets: ["https://watheq.hazem-office.tech/"]
+        labels: { service: watheq, system: watheq, scope: public, module: http_2xx }
     relabel_configs: *probe_relabel
 
   # ---------- The monitoring itself ----------

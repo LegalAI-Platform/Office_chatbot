@@ -1,7 +1,7 @@
 {
   "uid": "hazem-host",
   "title": "Hazem · Server & Containers",
-  "description": "The server (2 vCPU, 8 GB) and every container: CPU, memory, disk, network, state.",
+  "description": "The server (2 vCPU, 8 GB) and every Hazem container: CPU, memory, disk, network, state. Watheq's: Hazem · Resources.",
   "tags": [
     "hazem",
     "server"
@@ -901,7 +901,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (service, container_status) (docker_container_status_exitcode{oneoff=\"False\"})",
+          "expr": "max by (service, container_status) (docker_container_status_exitcode{oneoff=\"False\",system!=\"watheq\"})",
           "legendFormat": "__auto",
           "range": false,
           "instant": true,
@@ -913,7 +913,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (service, health_status) (docker_container_health_failing_streak{oneoff=\"False\"})",
+          "expr": "max by (service, health_status) (docker_container_health_failing_streak{oneoff=\"False\",system!=\"watheq\"})",
           "legendFormat": "__auto",
           "range": false,
           "instant": true,
@@ -925,7 +925,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (service) (increase(docker_container_status_restart_count{oneoff=\"False\"}[24h]))",
+          "expr": "max by (service) (increase(docker_container_status_restart_count{oneoff=\"False\",system!=\"watheq\"}[24h]))",
           "legendFormat": "__auto",
           "range": false,
           "instant": true,
@@ -937,7 +937,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (service) (docker_container_cpu_usage_percent{container_status=\"running\",oneoff=\"False\",cpu=\"cpu-total\"})",
+          "expr": "sum by (service) (docker_container_cpu_usage_percent{container_status=\"running\",oneoff=\"False\",system!=\"watheq\",cpu=\"cpu-total\"})",
           "legendFormat": "__auto",
           "range": false,
           "instant": true,
@@ -949,7 +949,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (service) (docker_container_mem_usage{container_status=\"running\",oneoff=\"False\"})",
+          "expr": "sum by (service) (docker_container_mem_usage{container_status=\"running\",oneoff=\"False\",system!=\"watheq\"})",
           "legendFormat": "__auto",
           "range": false,
           "instant": true,
@@ -961,7 +961,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (service) (docker_container_mem_usage_percent{container_status=\"running\",oneoff=\"False\"})",
+          "expr": "max by (service) (docker_container_mem_usage_percent{container_status=\"running\",oneoff=\"False\",system!=\"watheq\"})",
           "legendFormat": "__auto",
           "range": false,
           "instant": true,
@@ -1282,7 +1282,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (service) (docker_container_cpu_usage_percent{container_status=\"running\",oneoff=\"False\",cpu=\"cpu-total\"})",
+          "expr": "sum by (service) (docker_container_cpu_usage_percent{container_status=\"running\",oneoff=\"False\",system!=\"watheq\",cpu=\"cpu-total\"})",
           "legendFormat": "{{service}}",
           "range": true,
           "instant": false,
@@ -1363,7 +1363,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (service) (docker_container_mem_usage{container_status=\"running\",oneoff=\"False\"})",
+          "expr": "sum by (service) (docker_container_mem_usage{container_status=\"running\",oneoff=\"False\",system!=\"watheq\"})",
           "legendFormat": "{{service}}",
           "range": true,
           "instant": false,
@@ -1444,7 +1444,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (service) (rate(docker_container_net_rx_bytes{container_status=\"running\",oneoff=\"False\",network=\"total\"}[$__rate_interval]))",
+          "expr": "sum by (service) (rate(docker_container_net_rx_bytes{container_status=\"running\",oneoff=\"False\",system!=\"watheq\",network=\"total\"}[$__rate_interval]))",
           "legendFormat": "{{service}}",
           "range": true,
           "instant": false,
@@ -1524,7 +1524,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (service) (rate(docker_container_blkio_io_service_bytes_recursive_write{container_status=\"running\",oneoff=\"False\",device=\"total\"}[$__rate_interval]))",
+          "expr": "sum by (service) (rate(docker_container_blkio_io_service_bytes_recursive_write{container_status=\"running\",oneoff=\"False\",system!=\"watheq\",device=\"total\"}[$__rate_interval]))",
           "legendFormat": "{{service}}",
           "range": true,
           "instant": false,

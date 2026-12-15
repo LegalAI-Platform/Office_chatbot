@@ -874,7 +874,8 @@ services:
       - ./infra/monitoring/blackbox:/etc/blackbox:ro
     mem_limit: 64m
     pids_limit: 64
-    networks: [monitoring_net, office_net, chatwoot_net]
+    # watheq_link (2026-12-15): Watheq's /api/health/ready through its nginx
+    networks: [monitoring_net, office_net, chatwoot_net, watheq_link]
 
   # The dashboards (infra/monitoring/grafana), on 127.0.0.1:3300 only (an SSH tunnel). Its own sign-in: GRAFANA_ADMIN_USER and
   # GRAFANA_ADMIN_PASSWORD (monitoring-init refuses to start it without a strong one). No sign-up, no anonymous access, nothing
@@ -946,7 +947,7 @@ networks:
     name: docker_proxy_net
     internal: true
   # 2026-12-15: Watheq (the office's case system, its own compose project) on the same server. Its nginx joins this
-  # network as watheq-nginx: the edge reaches it for watheq.<domain>, the api for «قضيتي وصلت لإيه». Nothing else of
+  # network as watheq-nginx: the edge reaches it for watheq.<domain>, the api for «قضيتي وصلت لإيه», blackbox for its health. Nothing else of
   # Watheq's (its backend, database, documents) is on it, and it has no way out. docs/runbooks/watheq.md.
   watheq_link:
     name: watheq_link

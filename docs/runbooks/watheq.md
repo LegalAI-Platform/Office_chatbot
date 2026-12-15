@@ -57,7 +57,26 @@ The monitoring had its ceilings already (v1.107).
 OCR is off (`OCR_ENABLED=false`, the owner on 2026-12-15: «وقف الـ OCR»). Scans are kept and shown, but they are
 not read.
 
-To see where they stand: `docker stats --no-stream`. Grafana's containers panel shows the history.
+To see where they stand: `docker stats --no-stream`, or Grafana's «Hazem · Resources: Hazem & Watheq» (below).
+
+## In Grafana
+
+Since 2026-12-15, Hazem's monitoring watches Watheq too. Grafana is on `127.0.0.1:3300`, through an SSH tunnel.
+- **Metrics:** Telegraf reads Watheq's containers as well as Hazem's. Prometheus labels each container with
+  `system` (`hazem` or `watheq`), because both systems have a `redis`.
+- **Hazem · Resources: Hazem & Watheq:**
+  - what each system takes of the CPU and the memory, now and over time, against its ceilings;
+  - a table of averages and peaks over the time range you pick (7 or 30 days to compare);
+  - Watheq's containers one by one;
+  - every container of both, biggest first.
+- **Hazem · Server & Containers:** Hazem's containers only. Samples from before the label existed count as Hazem's.
+- **Hazem · Logs:** Watheq's lines too. Use the System selector. They pass the same masks before Loki keeps them.
+- **Alerts** (`infra/monitoring/prometheus/rules/watheq.yml`), all warnings:
+  - `WatheqDown`: `/api/health/ready` through its nginx.
+  - `WatheqPublicDown`: `https://watheq.hazem-office.tech/` from outside.
+  - `WatheqContainerExited`.
+  - The container alerts (unhealthy, restarting, near its memory limit) name the system too.
+  - On a machine without Watheq, none of these fire.
 
 ## Hazem ↔ Watheq
 

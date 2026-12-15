@@ -1,5 +1,6 @@
 # The containers (Telegraf, from Docker's own API). A service with an HTTP check says more (apps.yml, api.yml, databases.yml);
 # these catch the rest: a container that stopped, that Docker's own healthcheck calls unhealthy, or that keeps restarting.
+# 2026-12-15: Watheq's containers are counted too (label system: hazem / watheq); a stopped one of Watheq's is watheq.yml's.
 groups:
   - name: containers
     rules:
@@ -8,7 +9,7 @@ groups:
       # finished (preflight, storage-init, …) or a `docker compose run`. The monitoring's own are TargetDown's.
       - alert: ContainerExited
         expr: |
-          max by (service) (docker_container_status_exitcode{container_status=~"exited|dead", oneoff!="True",
+          max by (service) (docker_container_status_exitcode{container_status=~"exited|dead", oneoff!="True", system!="watheq",
             service=~"postgres|redis|garage|n8n|api|web|chatwoot|chatwoot-sidekiq|chatwoot-db|chatwoot-redis|edge|tunnel-named"} >= 0)
         for: 2m
         labels: { severity: critical }
@@ -18,27 +19,27 @@ groups:
           runbook_url: https://github.com/LegalAI-Platform/Office_chatbot/blob/main/docs/runbooks/monitoring.md#containerexited
 
       - alert: ContainerUnhealthy
-        expr: count by (service) (docker_container_health_failing_streak{health_status="unhealthy", container_status="running"}) > 0
+        expr: count by (system, service) (docker_container_health_failing_streak{health_status="unhealthy", container_status="running"}) > 0
         for: 3m
         labels: { severity: warning }
         annotations:
-          summary: 'Docker reports container {{ $labels.service }} unhealthy'
+          summary: 'Docker reports container {{ with $labels.system }}{{ . }} · {{ end }}{{ $labels.service }} unhealthy'
           description: 'Its healthcheck fails. If it has a Prometheus check too (like ApiDown), that alert comes instead.'
           runbook_url: https://github.com/LegalAI-Platform/Office_chatbot/blob/main/docs/runbooks/monitoring.md#containerunhealthy
 
       - alert: ContainerRestarting
-        expr: max by (service) (increase(docker_container_status_restart_count{oneoff!="True"}[15m])) >= 2
+        expr: max by (system, service) (increase(docker_container_status_restart_count{oneoff!="True"}[15m])) >= 2
         labels: { severity: warning }
         annotations:
-          summary: 'Container {{ $labels.service }} keeps restarting'
+          summary: 'Container {{ with $labels.system }}{{ . }} · {{ end }}{{ $labels.service }} keeps restarting'
           description: 'Docker restarted it {{ $value | printf "%.0f" }} times in 15 minutes. Check its logs in Grafana (Hazem · Logs).'
           runbook_url: https://github.com/LegalAI-Platform/Office_chatbot/blob/main/docs/runbooks/monitoring.md#containerrestarting
 
       - alert: ContainerMemoryNearLimit
-        expr: max by (service) (docker_container_mem_usage_percent{container_status="running"}) > 90
+        expr: max by (system, service) (docker_container_mem_usage_percent{container_status="running"}) > 90
         for: 10m
         labels: { severity: warning }
         annotations:
-          summary: 'Container {{ $labels.service }} is near its memory limit'
+          summary: 'Container {{ with $labels.system }}{{ . }} · {{ end }}{{ $labels.service }} is near its memory limit'
           description: 'Using {{ $value | printf "%.0f" }}% of its limit (mem_limit, or the whole server''s memory without one). At the limit, Linux kills it.'
           runbook_url: https://github.com/LegalAI-Platform/Office_chatbot/blob/main/docs/runbooks/monitoring.md#containermemorynearlimit
