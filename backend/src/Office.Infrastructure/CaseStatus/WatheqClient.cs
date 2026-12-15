@@ -33,6 +33,44 @@ public sealed class WatheqClient(HttpClient http, IOptions<HazemOptions> options
     public Task<WatheqAnswer> CasesAsync(string token, CancellationToken ct) =>
         CallAsync(HttpMethod.Get, "cases", token, null, ct);
 
+    /// <summary>
+    /// Before the client is asked for his digits: GET /cases with a token that cannot be valid. Watheq answering it at all is ready,
+    /// short of 404 (no HAZEM_API_KEY there, or a wrong base URL), 401 «bad_key», or a server error. Not set, not reachable or
+    /// too slow (the client's 8 seconds): not ready. A wrong key Watheq only checks after the token may still pass here: then the
+    /// verify fails and B-04 follows, as before.
+    /// </summary>
+    public async Task<bool> ReadyAsync(CancellationToken ct)
+    {
+        var o = options.Value;
+        if (string.IsNullOrWhiteSpace(o.WatheqBaseUrl) || string.IsNullOrWhiteSpace(o.WatheqApiKey))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, o.WatheqBaseUrl.TrimEnd('/') + "/cases");
+            request.Headers.Add("X-Hazem-Key", o.WatheqApiKey);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "readiness-check");
+            using var response = await http.SendAsync(request, ct);
+            var status = (int)response.StatusCode;
+            var badKey = response.StatusCode == HttpStatusCode.Unauthorized && await DetailAsync(response, ct) is { } detail
+                         && detail.TryGetProperty("code", out var c) && c.ValueKind == JsonValueKind.String && c.GetString() == "bad_key";
+            if (status == 404 || status >= 500 || badKey)
+            {
+                log.LogWarning("Watheq not ready: {Status} {Reason}", status, badKey ? "bad_key" : "-");
+                return false;
+            }
+
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            log.LogWarning("Watheq not ready: {Error}", ex.GetType().Name); // never the key
+            return false;
+        }
+    }
+
     private async Task<WatheqAnswer> CallAsync(HttpMethod method, string path, string? token, object? body, CancellationToken ct)
     {
         var o = options.Value;

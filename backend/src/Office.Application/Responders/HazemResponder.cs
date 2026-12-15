@@ -866,9 +866,10 @@ public sealed class HazemResponder(
 
         notes.Add(outcome.Note);
         usage.AddRange(outcome.Usage ?? []);
-        if (outcome.Unavailable)
+        if (outcome.Unavailable || outcome.ToOffice)
         {
-            // he answered, and Watheq could not: B-04, his message reaches the office (his staff member's when listed)
+            // he answered, and Watheq could not (or he picked no case after being asked again): B-04, his message reaches the office
+            // (his staff member's when listed)
             plan.Say(TextKeys.ExistingMatter);
             plan.Task(PendingTask.ExistingClientMessage, list.ExistingClient?.StaffId);
             return true;

@@ -19,8 +19,28 @@ public sealed class CaseStatusRulesTests
     [InlineData("29001011234567", "4567")] // the whole national ID: its last 4
     [InlineData("237", null)]
     [InlineData("مش فاكر", null)]
+    [InlineData("مواليد 1990 وآخره 2375", null)] // two numbers that may be them: asked again, never guessed (the review, 2026-12-15)
     public void The_last_4_digits_are_read_by_code(string words, string? expected) =>
         Assert.Equal(expected, CaseInput.Last4(CaseInput.Runs(words)));
+
+    [Theory]
+    [InlineData("2", 2)] // its place in the list
+    [InlineData("رقم 2", 2)]
+    [InlineData("1520", 1)] // its own number, as «اكتب رقمها» may be read (the review, 2026-12-15)
+    [InlineData("قضية رقم 1520 لسنة 2026", 1)]
+    [InlineData("0003", 2)] // the file's number
+    [InlineData("2026", 0)] // every case's year: more than one
+    [InlineData("9999", 0)]
+    public void A_case_is_picked_by_its_place_or_its_own_number(string words, int place)
+    {
+        WatheqCase[] cases =
+        [
+            Case("adjourned"),
+            Case(null, number: null, court: null) with { CaseId = "c2", FileNumber = "WTQ-2026-0003" },
+            Case(null, number: null, court: null) with { CaseId = "c3", FileNumber = "WTQ-2026-0004" },
+        ];
+        Assert.Equal(place, CaseInput.Picked(words, cases));
+    }
 
     [Theory]
     [InlineData("01000000000 2375", "01000000000", "2375")]
@@ -432,6 +452,156 @@ public sealed partial class BookingFlowTests
         Assert.Contains("اتسجّل قرار في جلستك. للتفاصيل اكتب أكلم المحامي", text);
     }
 
+    // ---------- the review of 2026-12-15 (the owner: «أيوه، صلحهم») ----------
+
+    [Fact]
+    public async Task V121_watheq_not_ready_his_digits_are_never_asked()
+    {
+        // Watheq not set (the server today), not answering, or refusing Hazem's key: B-04 at once, never a question for nothing
+        CaseStatusOn(Found(Adjourned));
+        _watheq!.Ready = false;
+        await Say("السلام عليكم");
+
+        var d = await Say("قضيتي وصلت لإيه");
+        Assert.DoesNotContain(CaseTexts.AskLast4, Keys(d));
+        Assert.NotEmpty(Keys(d));
+        Assert.Equal(1, _watheq.ReadyCalls);
+        Assert.Empty(_watheq.Verified);
+    }
+
+    [Fact]
+    public async Task V121_the_current_client_button_goes_to_the_office_when_watheq_is_not_ready()
+    {
+        CaseStatusOn(Found(Adjourned));
+        ClientButtonOn();
+        _settings[CaseStatusDesk.SwitchKey] = "true";
+        _watheq!.Ready = false;
+        await Say("السلام عليكم");
+
+        var d = await Press("sv:client");
+        Assert.DoesNotContain(CaseTexts.AskLast4, Keys(d));
+        Assert.Contains(PendingTask.ExistingClientMessage, d.Effects!.Tasks.Select(t => t.Kind)); // v1.116: the office at once
+    }
+
+    [Fact]
+    public async Task V121_a_number_with_words_is_asked_again_never_checked()
+    {
+        // «عايز أدفع الـ 1500 الباقيين» is no answer: no Watheq try spent on it, and the AI never reads it while the question waits
+        CaseStatusOn(Found(Adjourned));
+        await Say("السلام عليكم");
+        await Say("قضيتي وصلت لإيه");
+
+        var d = await Say("عايز أدفع الـ 1500 الباقيين");
+        Assert.Equal([CaseTexts.AskLast4Again], Keys(d));
+        Assert.Null(d.Effects!.Classification);
+        Assert.Empty(_watheq!.Verified);
+
+        Assert.Equal([CaseTexts.Reply], Keys(await Say("2375"))); // the digits alone, as asked
+    }
+
+    [Fact]
+    public async Task V121_two_numbers_that_may_be_the_digits_are_asked_again()
+    {
+        CaseStatusOn(Found(Adjourned));
+        await Say("السلام عليكم");
+        await Say("قضيتي وصلت لإيه");
+
+        Assert.Equal([CaseTexts.AskLast4Again], Keys(await Say("1990 2375")));
+        Assert.Empty(_watheq!.Verified);
+    }
+
+    [Fact]
+    public async Task V121_words_with_no_number_that_may_be_the_digits_let_the_question_go()
+    {
+        CaseStatusOn(Found(Adjourned));
+        await Say("السلام عليكم");
+        await Say("قضيتي وصلت لإيه");
+
+        var d = await Say("عايز أدفع 500 جنيه");
+        Assert.NotNull(d.Effects!.Classification); // read as any message
+        Assert.Empty(_watheq!.Verified);
+    }
+
+    [Fact]
+    public async Task V121_the_digits_said_in_a_voice_note_are_read_by_code()
+    {
+        CaseStatusOn(Found(Adjourned));
+        await Say("السلام عليكم");
+        await Say("قضيتي وصلت لإيه");
+
+        var told = await Send(Voice("٢٣٧٥"));
+        Assert.Null(told.Effects!.Classification); // never the AI
+        Assert.Equal([CaseTexts.Reply], Keys(told));
+        Assert.Equal("2375", Assert.Single(_watheq!.Verified).Last4);
+    }
+
+    [Fact]
+    public async Task V121_a_voice_note_with_words_and_the_digits_is_asked_again_not_sent_to_the_AI()
+    {
+        CaseStatusOn(Found(Adjourned));
+        await Say("السلام عليكم");
+        await Say("قضيتي وصلت لإيه");
+
+        var d = await Send(Voice("آخر أربع أرقام ٢٣٧٥"));
+        Assert.Null(d.Effects!.Classification);
+        Assert.Equal([CaseTexts.AskLast4Again], Keys(d));
+        Assert.Empty(_watheq!.Verified);
+    }
+
+    [Fact]
+    public async Task V121_a_voice_note_not_heard_keeps_the_question()
+    {
+        CaseStatusOn(Found(Adjourned));
+        await Say("السلام عليكم");
+        await Say("قضيتي وصلت لإيه");
+
+        await Send(Voice(null));
+        var told = await Say("2375");
+        Assert.Null(told.Effects!.Classification);
+        Assert.Equal([CaseTexts.Reply], Keys(told));
+    }
+
+    [Fact]
+    public async Task V121_the_case_is_picked_by_its_own_number()
+    {
+        CaseStatusOn(Found(Adjourned, Reserved, Empty));
+        await Say("السلام عليكم");
+        await Say("قضيتي وصلت لإيه");
+        await Say("2375");
+
+        Assert.StartsWith("قضية رقم 1520 لسنة 2026", Assert.Single((await Say("1520")).Actions).Text);
+    }
+
+    [Fact]
+    public async Task V121_no_case_picked_after_asking_again_the_office_has_his_message()
+    {
+        CaseStatusOn(Found(Adjourned, Reserved, Empty));
+        await Say("السلام عليكم");
+        await Say("قضيتي وصلت لإيه");
+        await Say("2375");
+
+        Assert.Equal([CaseTexts.Which], Keys(await Say("9999")));
+        Assert.Equal([CaseTexts.Which], Keys(await Say("8888")));
+        var d = await Say("7777");
+        Assert.Equal([TextKeys.ExistingMatter], Keys(d)); // never «مقدرتش أتأكد من البيانات»: he proved who he is
+        Assert.Equal(PendingTask.ExistingClientMessage, Assert.Single(d.Effects!.Tasks).Kind);
+    }
+
+    [Fact]
+    public async Task V121_words_naming_none_of_his_cases_let_the_pick_go()
+    {
+        CaseStatusOn(Found(Adjourned, Reserved, Empty));
+        await Say("السلام عليكم");
+        await Say("قضيتي وصلت لإيه");
+        await Say("2375");
+
+        Assert.NotNull((await Say("عايز أدفع الـ 1500 الباقيين")).Effects!.Classification); // another message
+    }
+
+    private IncomingMessage Voice(string? heard) => new($"wamid.{++_turn}", MessageType.Audio, null, null, null,
+        Media: new MediaRef(MediaStatus.Stored, "office-media", "voice.ogg", "audio/ogg", 1000, Voice: true),
+        Transcript: heard is null ? new Transcript(Transcript.Failed, null, null) : new Transcript(Transcript.Done, heard, "ar"));
+
     private Task<TurnDecision> SayAs(string waId, string text) =>
         Send(new Turn($"wt:{++_turn}", waId, null, [new IncomingMessage($"wamid.{++_turn}", MessageType.Text, text, null, null)]));
 
@@ -442,6 +612,16 @@ public sealed partial class BookingFlowTests
         public List<(string WaId, string Last4, string? Phone)> Verified { get; } = [];
 
         public int CasesCalls { get; private set; }
+
+        public bool Ready { get; set; } = true;
+
+        public int ReadyCalls { get; private set; }
+
+        public Task<bool> ReadyAsync(CancellationToken ct)
+        {
+            ReadyCalls++;
+            return Task.FromResult(Ready);
+        }
 
         public Task<WatheqAnswer> VerifyAsync(string waId, string last4, string? phone, CancellationToken ct)
         {

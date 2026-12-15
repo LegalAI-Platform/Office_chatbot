@@ -65,6 +65,12 @@ public interface IWatheqClient
     Task<WatheqAnswer> VerifyAsync(string waId, string last4, string? phone, CancellationToken ct);
 
     Task<WatheqAnswer> CasesAsync(string token, CancellationToken ct);
+
+    /// <summary>
+    /// Set up, answering, and taking Hazem's key: asked before the client is asked for his digits, so he never gives them for
+    /// nothing (the review of 2026-12-15). Never throws: anything wrong is false.
+    /// </summary>
+    Task<bool> ReadyAsync(CancellationToken ct);
 }
 
 public enum CaseStep
@@ -172,9 +178,41 @@ public static partial class CaseInput
         return sb.ToString();
     }
 
-    /// <summary>The last 4 digits of the national ID: a run of 4, or the whole ID (14) whose last 4 are taken.</summary>
+    /// <summary>
+    /// The last 4 digits of the national ID: the one run of 4, or the whole ID (14) whose last 4 are taken. Two runs that may be
+    /// them («مواليد 1990 وآخره 2375»), or none: null, asked again and never guessed (a guess costs him one of Watheq's tries).
+    /// </summary>
     public static string? Last4(IEnumerable<string> runs) =>
-        runs.FirstOrDefault(r => r.Length == 4) ?? runs.FirstOrDefault(r => r.Length == 14)?[^4..];
+        runs.Where(MayBeId).ToList() is [var only] ? only[^4..] : null;
+
+    /// <summary>A run that may be his national ID's digits: its last 4, or the whole ID (14).</summary>
+    public static bool MayBeId(string run) => run.Length is 4 or 14;
+
+    /// <summary>Letters beside the digits (any script): the bare answer is digits alone («أرقام من غير حروف»).</summary>
+    public static bool HasLetters(string words) => words.Any(char.IsLetter);
+
+    /// <summary>
+    /// The case he typed at «تقصد أنهي قضية؟ … اكتب رقمها»: its place in the list («2»، «رقم 2»), else its own number («1520»،
+    /// «1520 لسنة 2026»، «0003»): the one case whose case or file number has every number he wrote. 0: none, or more than one.
+    /// </summary>
+    public static int Picked(string words, IReadOnlyList<WatheqCase> cases)
+    {
+        var runs = Runs(words);
+        if (runs is [var only] && only[0] != '0' && int.TryParse(only, out var place) && place >= 1 && place <= cases.Count)
+        {
+            return place;
+        }
+
+        if (runs.Count == 0)
+        {
+            return 0;
+        }
+
+        var fits = cases.Select((c, i) => (Numbers: Runs($"{c.CaseNumber} {c.FileNumber}"), Place: i + 1))
+            .Where(c => runs.All(r => c.Numbers.Any(n => n.TrimStart('0') == r.TrimStart('0'))))
+            .ToList();
+        return fits is [var one] ? one.Place : 0;
+    }
 
     /// <summary>An Egyptian mobile number as the office writes it («01xxxxxxxxx»), with or without +20 / 0020; null otherwise.</summary>
     public static string? Phone(string words) => At(words) is { } m ? "0" + m.Match.Groups[1].Value : null;
@@ -409,15 +447,20 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
     public static bool On(HazemSettings settings, IReadOnlyDictionary<string, ApprovedText> texts) =>
         settings.Flag(SwitchKey) && CaseTexts.All.All(k => texts.TryGetValue(k, out var t) && t.Active);
 
-    /// <summary>What to say. <see cref="Unavailable"/>: Watheq could not answer: the office has it as before (B-04).</summary>
-    public sealed record Outcome(IReadOnlyList<ReplyStep> Steps, string Note, bool Unavailable = false, IReadOnlyList<AiUsage>? Usage = null);
+    /// <summary>
+    /// What to say. <see cref="Unavailable"/>: Watheq could not answer: the office has it as before (B-04). <see cref="ToOffice"/>:
+    /// he proved who he is but picked no case after being asked again: the office has his message the same way (B-04).
+    /// </summary>
+    public sealed record Outcome(IReadOnlyList<ReplyStep> Steps, string Note, bool Unavailable = false, IReadOnlyList<AiUsage>? Usage = null,
+        bool ToOffice = false);
 
     /// <summary>A sender whose WhatsApp hides his number (a BSUID such as «EG.xxxx»): his phone is asked the first time.</summary>
     public static bool HidesNumber(string waId) => !waId.All(char.IsAsciiDigit);
 
     /// <summary>
     /// His answer to the question waiting (the 4 digits, the phone, the case he picks). Null when nothing waits or his words are no
-    /// answer to it (no digit, another button): the question is let go and the turn goes on as any other.
+    /// answer to it (no digit, no number that may be the answer, another button, a picture or a file): the question is let go and
+    /// the turn goes on as any other. A voice note is read by its transcript, by the same rules (never by the AI).
     /// </summary>
     public async Task<Outcome?> ContinueAsync(Turn turn, IReadOnlyDictionary<string, ApprovedText> texts, HazemSettings settings,
         DateTimeOffset now, CancellationToken ct)
@@ -428,26 +471,39 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
             return null;
         }
 
-        if (now - s.UpdatedAt > SessionLife || turn.Messages.Any(m => m.IsMedia))
+        if (now - s.UpdatedAt > SessionLife || turn.Messages.Any(m => m.IsMedia && m.Type != MessageType.Audio))
         {
-            await sessions.SaveAsync(s with { Step = CaseStep.None, Cases = null, Asked = 0, UpdatedAt = now }, ct);
-            return null;
+            return await LetGoAsync(s, now, ct);
         }
 
         var pressed = turn.Messages.LastOrDefault(m => m.Interactive?.Id is not null)?.Interactive?.Id;
         var words = CaseInput.Words(turn);
         var runs = CaseInput.Runs(words);
+        if (pressed is null && runs.Count == 0
+            && turn.Messages.Any(m => m.Type == MessageType.Audio && m.Transcript is not { Status: Transcript.Done }))
+        {
+            return null; // a voice note not heard: its own reply, and the question still waits (his digits, typed next, stay with code)
+        }
+
         if (pressed is not null && !(s.Step == CaseStep.PickCase && pressed.StartsWith(PickPrefix, StringComparison.Ordinal))
             || pressed is null && runs.Count == 0)
         {
-            await sessions.SaveAsync(s with { Step = CaseStep.None, Cases = null, Asked = 0, UpdatedAt = now }, ct);
-            return null;
+            return await LetGoAsync(s, now, ct);
         }
 
+        var letters = pressed is null && CaseInput.HasLetters(words);
         switch (s.Step)
         {
             case CaseStep.AskLast4:
-                if (CaseInput.Last4(runs) is not { } last4)
+                // only his digits answer, «أرقام من غير حروف» as the question says again: words beside a number that may be them
+                // («عايز أدفع الـ 1500 الباقيين»، «اتفضل 2375») are asked again, never sent to Watheq (a try) or the AI; words with no
+                // such number are another message
+                if (letters && !runs.Any(CaseInput.MayBeId))
+                {
+                    return await LetGoAsync(s, now, ct);
+                }
+
+                if (letters || CaseInput.Last4(runs) is not { } last4)
                 {
                     return await AgainAsync(s, CaseTexts.AskLast4Again, now, ct);
                 }
@@ -455,26 +511,43 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
                 return await AnsweredAsync(s, await watheq.VerifyAsync(s.WaId, last4, null, ct), texts, settings, now, ct);
 
             case CaseStep.AskPhone:
+                // his phone and his digits in one message (words allowed: a mobile number beside them says it is the answer)
                 if (CaseInput.Phone(words) is not { } phone || CaseInput.Last4Beside(words, phone) is not { } four)
                 {
+                    if (letters && CaseInput.Phone(words) is null && !runs.Any(CaseInput.MayBeId))
+                    {
+                        return await LetGoAsync(s, now, ct);
+                    }
+
                     return await AgainAsync(s, CaseTexts.AskPhoneAgain, now, ct);
                 }
 
                 return await AnsweredAsync(s, await watheq.VerifyAsync(s.WaId, four, phone, ct), texts, settings, now, ct);
 
-            default: // PickCase
+            default: // PickCase: a row of the list, its place, or the case's own number
                 var cases = s.Cases ?? [];
-                var index = pressed is not null && int.TryParse(pressed[PickPrefix.Length..], out var p) ? p
-                    : runs.Count == 1 && int.TryParse(runs[0], out var typed) ? typed
-                    : 0;
-                if (index < 1 || index > cases.Count)
+                var index = pressed is not null ? int.TryParse(pressed[PickPrefix.Length..], out var p) ? p : 0
+                    : CaseInput.Picked(words, cases);
+                if (index >= 1 && index <= cases.Count)
                 {
-                    return await AgainAsync(s, CaseTexts.Which, now, ct, Pick(cases));
+                    await sessions.SaveAsync(s with { Step = CaseStep.None, Cases = null, Asked = 0, UpdatedAt = now }, ct);
+                    return await TellAsync([cases[index - 1]], texts, settings, ct, "case picked");
                 }
 
-                await sessions.SaveAsync(s with { Step = CaseStep.None, Cases = null, Asked = 0, UpdatedAt = now }, ct);
-                return await TellAsync([cases[index - 1]], texts, settings, ct, "case picked");
+                if (letters)
+                {
+                    return await LetGoAsync(s, now, ct); // words naming none of his cases: another message
+                }
+
+                return await AgainAsync(s, CaseTexts.Which, now, ct, Pick(cases));
         }
+    }
+
+    /// <summary>The question waiting is forgotten: his message goes on as any other.</summary>
+    private async Task<Outcome?> LetGoAsync(CaseSession s, DateTimeOffset now, CancellationToken ct)
+    {
+        await sessions.SaveAsync(s with { Step = CaseStep.None, Cases = null, Asked = 0, UpdatedAt = now }, ct);
+        return null;
     }
 
     /// <summary>«قضيتي وصلت لإيه» or «📁 أنا موكل حالي»: his cases at once while his last check holds (5 minutes), else the question.</summary>
@@ -482,6 +555,7 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
         DateTimeOffset now, CancellationToken ct)
     {
         var s = await sessions.LoadAsync(waId, ct) ?? CaseSession.New(waId, now);
+        var answering = false; // Watheq just answered with Hazem's key (his token had run out)
         if (s.Token is { } token && s.TokenUntil > now.AddSeconds(10))
         {
             var answer = await watheq.CasesAsync(token, ct);
@@ -489,6 +563,14 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
             {
                 return await AnsweredAsync(s, answer, texts, settings, now, ct);
             }
+
+            answering = true;
+        }
+
+        // never ask him for his digits when Watheq cannot take them (not set, not answering, or not taking Hazem's key): B-04 at once
+        if (!answering && !await watheq.ReadyAsync(ct))
+        {
+            return new Outcome([], "case status: watheq not ready, not asked", Unavailable: true);
         }
 
         var step = HidesNumber(waId) && !s.Linked ? CaseStep.AskPhone : CaseStep.AskLast4;
@@ -501,7 +583,10 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
         if (s.Asked + 1 >= MaxAsks)
         {
             await sessions.SaveAsync(s with { Step = CaseStep.None, Cases = null, Asked = 0, UpdatedAt = now }, ct);
-            return new Outcome([new ReplyStep(CaseTexts.NoTries)], "case status: no answer after asking again");
+            // proved and still no case picked: the office has his message (B-04), never «مقدرتش أتأكد من البيانات»
+            return s.Step == CaseStep.PickCase
+                ? new Outcome([], "case status: no case picked after asking again, the office has it", ToOffice: true)
+                : new Outcome([new ReplyStep(CaseTexts.NoTries)], "case status: no answer after asking again");
         }
 
         await sessions.SaveAsync(s with { Asked = s.Asked + 1, UpdatedAt = now }, ct);
