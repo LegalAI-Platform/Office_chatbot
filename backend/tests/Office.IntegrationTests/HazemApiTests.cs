@@ -359,6 +359,42 @@ public sealed class HazemApiTests(TestDatabase db) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task V121_the_case_session_store_reads_the_real_table()
+    {
+        // v1.121 (B-04.1): every read and write of CaseSessionStore on the real schema (the v1.119 lesson: raw SQL with fakes only).
+        const string wa = "201000000994", hidden = "EG.case994"; // made up
+        await db.ExecAsync($"DELETE FROM hazem.case_status_sessions WHERE wa_id IN ('{wa}', '{hidden}');");
+        try
+        {
+            using var scope = _factory.Services.CreateScope();
+            var store = scope.ServiceProvider.GetRequiredService<Office.Application.CaseStatus.ICaseSessionStore>();
+            Assert.Null(await store.LoadAsync(wa, Ct));
+
+            var at = DateTimeOffset.UtcNow;
+            var cases = new List<Office.Application.CaseStatus.WatheqCase>
+            {
+                new("c1", "WTQ-1", "رقم 1 لسنة 2026", null, new("2026-12-09", "adjourned", null, true), null, new("2027-01-10", "09:00", "مستند")),
+            };
+            await store.SaveAsync(new(wa, Office.Application.CaseStatus.CaseStep.PickCase, true, "tok", at.AddMinutes(5), cases, 2, at), Ct);
+            var s = await store.LoadAsync(wa, Ct);
+            Assert.NotNull(s);
+            Assert.Equal((Office.Application.CaseStatus.CaseStep.PickCase, true, "tok", 2), (s.Step, s.Linked, s.Token, s.Asked));
+            Assert.Equal("09:00", Assert.Single(s.Cases!).NextHearing!.Time);
+
+            await store.SaveAsync(s with { Step = Office.Application.CaseStatus.CaseStep.None, Token = null, TokenUntil = null, Cases = null }, Ct);
+            s = await store.LoadAsync(wa, Ct);
+            Assert.Equal((Office.Application.CaseStatus.CaseStep.None, (string?)null, true), (s!.Step, s.Token, s.Linked));
+            Assert.Null(s.Cases);
+
+            await store.SaveAsync(new(hidden, Office.Application.CaseStatus.CaseStep.AskPhone, false, null, null, null, 1, at), Ct);
+            Assert.Equal(Office.Application.CaseStatus.CaseStep.AskPhone, (await store.LoadAsync(hidden, Ct))!.Step);
+        }
+        finally
+        {
+            await db.ExecAsync($"DELETE FROM hazem.case_status_sessions WHERE wa_id IN ('{wa}', '{hidden}');");
+        }
+    }
+    [Fact]
     public async Task V119_the_follow_up_store_reads_the_real_tables()
     {
         // 2026-12-09: the labels worker failed every minute on the server («The required column 'conversation_id' was not

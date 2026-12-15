@@ -26,6 +26,9 @@ public static class AiUsageKind
 
     /// <summary>The reviewer: the reply read for its meaning before it goes.</summary>
     public const string Review = "review";
+
+    /// <summary>v1.121 (B-04.1): a court decision of kind «أخرى» said in plain words for the client (no number or date sent).</summary>
+    public const string Simplify = "simplify";
 }
 
 /// <summary>
