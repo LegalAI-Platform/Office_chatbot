@@ -323,7 +323,7 @@ public static partial class DecisionMask
 }
 
 /// <summary>A case said in the approved texts, filled with Watheq's values (one block per case).</summary>
-public static class CaseReply
+public static partial class CaseReply
 {
     private static readonly string[] Days = ["الأحد", "الاتنين", "التلات", "الأربع", "الخميس", "الجمعة", "السبت"];
 
@@ -383,7 +383,15 @@ public static class CaseReply
         else if (c.LastHearing is { } last && Date(last.Date) is { } held)
         {
             lines.Add(T(CaseTexts.Session, ("date", held)));
-            lines.Add(Decision(last, nextDate, nextTime, otherLine, T) ?? T(CaseTexts.OtherFallback));
+            var decided = Decision(last, nextDate, nextTime, otherLine, T) ?? T(CaseTexts.OtherFallback);
+            lines.Add(decided);
+            // v1.122 (the owner: «أ، اعملها»): after «أخرى» (the AI's line or its fallback), the next hearing from Watheq, unless
+            // the line already says that day: he always learns it, and never twice.
+            if (last.Decision == "other" && nextDate is not null && !SaysDay(decided, next!.Date))
+            {
+                lines.Add(nextTime is null ? T(CaseTexts.NextNoTime, ("date", nextDate)) : T(CaseTexts.Next, ("date", nextDate), ("time", nextTime)));
+            }
+
             // v1.121 (Watheq, the owner: «اعمل الاتنين»): what is due at the next hearing, never on a reserved case: «والحكم هيصدر
             // يوم …» says it already, and its requirements («النطق بالحكم») are the court's, not the client's.
             if (!string.IsNullOrWhiteSpace(next?.Requirements) && last.Decision != "reserved_for_judgment")
@@ -427,6 +435,41 @@ public static class CaseReply
         "other" when otherLine is not null => otherLine,
         _ => null, // a decision whose next date is missing, or one Hazem does not know: the fallback
     };
+
+    /// <summary>
+    /// v1.122: the line names that day (Watheq's «yyyy-MM-dd»), written «20/1/2027», «2027-01-20», «20-1-27» or in Arabic digits.
+    /// A date written in words («20 يناير») is not read: the next hearing is said again, never left out.
+    /// </summary>
+    public static bool SaysDay(string? line, string? iso)
+    {
+        if (string.IsNullOrWhiteSpace(line)
+            || !DateOnly.TryParseExact(iso, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day))
+        {
+            return false;
+        }
+
+        foreach (Match m in DateRx().Matches(CaseInput.Latin(line)))
+        {
+            var (a, b, c) = (m.Groups[1].Value, int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture), m.Groups[3].Value);
+            var (y, d) = a.Length == 4 ? (int.Parse(a, CultureInfo.InvariantCulture), int.Parse(c, CultureInfo.InvariantCulture))
+                : (int.Parse(c, CultureInfo.InvariantCulture), int.Parse(a, CultureInfo.InvariantCulture));
+            if (y < 100)
+            {
+                y += 2000;
+            }
+
+            if (y == day.Year && b == day.Month && d == day.Day)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // the dates DecisionMask takes out ({تاريخN}), day first («20/1/2027») or year first («2027-01-20»)
+    [GeneratedRegex(@"(?<!\d)(\d{4}|\d{1,2})\s*[/\-.]\s*(\d{1,2})\s*[/\-.]\s*(\d{4}|\d{1,2})(?!\d)")]
+    private static partial Regex DateRx();
 }
 
 /// <summary>
@@ -444,8 +487,25 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
     /// <summary>Wrong-shaped answers (no 4 digits) before the question is let go.</summary>
     public const int MaxAsks = 3;
 
+    /// <summary>
+    /// v1.122 (the owner, 2026-12-15: «Yes, testers only»): the senders the case question runs for with hazem.case_status off, to
+    /// test it on the live server before it opens to every client. Comma-separated, as hazem.recipients: a number as WhatsApp
+    /// sends it («2010…»), a BSUID, or «@username». Empty: nobody (as v1.121).
+    /// </summary>
+    public const string TestersKey = "hazem.case_status_testers";
+
     public static bool On(HazemSettings settings, IReadOnlyDictionary<string, ApprovedText> texts) =>
-        settings.Flag(SwitchKey) && CaseTexts.All.All(k => texts.TryGetValue(k, out var t) && t.Active);
+        settings.Flag(SwitchKey) && TextsOn(texts);
+
+    /// <summary>
+    /// v1.122: on for this sender: the switch on for everyone, or he is one of <see cref="TestersKey"/>. Every text approved
+    /// either way: a text turned off in «النصوص» is off for the testers too (never half an answer).
+    /// </summary>
+    public static bool OnFor(HazemSettings settings, IReadOnlyDictionary<string, ApprovedText> texts, Turn turn) =>
+        (settings.Flag(SwitchKey) || HazemResponder.IsListed(settings, TestersKey, turn)) && TextsOn(texts);
+
+    private static bool TextsOn(IReadOnlyDictionary<string, ApprovedText> texts) =>
+        CaseTexts.All.All(k => texts.TryGetValue(k, out var t) && t.Active);
 
     /// <summary>
     /// What to say. <see cref="Unavailable"/>: Watheq could not answer: the office has it as before (B-04). <see cref="ToOffice"/>:

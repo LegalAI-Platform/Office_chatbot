@@ -1,0 +1,186 @@
+using Office.Application.CaseStatus;
+using Office.Application.Conversations;
+using Office.Application.Responders;
+using Office.Application.Texts;
+using Office.Application.Turns;
+
+namespace Office.UnitTests;
+
+/// <summary>
+/// DECISIONS v1.122 (B-04.1): the case question for the testers only (hazem.case_status_testers, the switch off), and the next
+/// hearing said after a «أخرى» decision unless its line says that day already.
+/// </summary>
+public sealed class CaseStatusV122RulesTests
+{
+    private static Dictionary<string, ApprovedText> Texts() => V121Texts.All.ToDictionary(kv => kv.Key, kv => new ApprovedText(kv.Key, 1, kv.Value, 300, true));
+
+    private static WatheqCase Other(string? next, string? time = "09:00", string? requirements = null) =>
+        new("c1", "WTQ-2026-0001", "رقم 1520 لسنة 2026", "محكمة القاهرة الجديدة الابتدائية",
+            new LastHearing("2026-12-09", "other", "قررت المحكمة ضم الدعوى رقم 450 لسنة 2026 وحددت جلسة 20/1/2027 لنظرهما معا", false),
+            null, next is null ? null : new NextHearing(next, time, requirements));
+
+    private static Turn From(string waId, string? username = null) =>
+        new("wt:1", waId, null, [new IncomingMessage("wamid.1", MessageType.Text, "قضيتي وصلت لإيه", null, null)], username);
+
+    private static HazemSettings Settings(string? testers, bool on = false) => new(new Dictionary<string, string>
+    {
+        [CaseStatusDesk.SwitchKey] = on ? "true" : "false",
+        [CaseStatusDesk.TestersKey] = testers ?? "",
+    });
+
+    [Fact]
+    public void A_tester_has_the_case_question_with_the_switch_off()
+    {
+        var texts = Texts();
+        Assert.True(CaseStatusDesk.OnFor(Settings("201000000099, 201000000088"), texts, From("201000000088")));
+        Assert.True(CaseStatusDesk.OnFor(Settings("@ahmed.case"), texts, From("EG.hidden1", "Ahmed.Case"))); // a username, any case
+        Assert.False(CaseStatusDesk.OnFor(Settings("201000000099"), texts, From("201000000088")));
+        Assert.False(CaseStatusDesk.On(Settings("201000000088"), texts)); // the switch itself stays off
+    }
+
+    [Fact]
+    public void An_empty_list_changes_nothing()
+    {
+        var texts = Texts();
+        Assert.False(CaseStatusDesk.OnFor(Settings(""), texts, From("201000000088")));
+        Assert.False(CaseStatusDesk.OnFor(new HazemSettings(new Dictionary<string, string>()), texts, From("201000000088")));
+        Assert.True(CaseStatusDesk.OnFor(Settings("", on: true), texts, From("201000000088"))); // on: everyone, as v1.121
+    }
+
+    [Fact]
+    public void A_text_turned_off_is_off_for_the_testers_too()
+    {
+        var texts = Texts();
+        texts[CaseTexts.Judgment] = texts[CaseTexts.Judgment] with { Active = false };
+        Assert.False(CaseStatusDesk.OnFor(Settings("201000000088"), texts, From("201000000088")));
+    }
+
+    [Theory]
+    [InlineData("وحددت جلسة 20/1/2027 لنظرهما معا", true)]
+    [InlineData("وحددت جلسة 2027-01-20", true)]
+    [InlineData("وحددت جلسة 2027/1/20", true)]
+    [InlineData("وحددت جلسة ٢٠/١/٢٠٢٧", true)]
+    [InlineData("وحددت جلسة 20-1-27", true)]
+    [InlineData("وحددت جلسة 20.01.2027", true)]
+    [InlineData("وحددت جلسة 21/1/2027", false)]
+    [InlineData("وحددت جلسة 1/20/2027", false)] // month first is not how a court writes it
+    [InlineData("وحددت جلسة 20 يناير 2027", false)] // in words: said again, never left out
+    [InlineData("ضم الدعوى رقم 450 لسنة 2026", false)]
+    [InlineData(null, false)]
+    public void The_line_says_the_day_in_any_way_it_is_written(string? line, bool says) =>
+        Assert.Equal(says, CaseReply.SaysDay(line, "2027-01-20"));
+
+    [Fact]
+    public void The_AI_s_line_with_the_next_hearing_s_day_says_it_once()
+    {
+        const string line = "المحكمة قررت تضم قضيتك للقضية رقم 450 لسنة 2026 عشان مرتبطين ببعض، وحددت جلسة 20/1/2027 عشان تنظرهم مع بعض.";
+        Assert.Equal("قضية رقم 1520 لسنة 2026 – محكمة القاهرة الجديدة الابتدائية\nجلسة يوم الأربع 9/12/2026:\n" + line,
+            CaseReply.Render(Other("2027-01-20"), Texts(), line));
+    }
+
+    [Fact]
+    public void The_AI_s_line_without_that_day_is_followed_by_the_next_hearing()
+    {
+        const string line = "المحكمة طلبت من الطرف التاني يقدّم مستند زيادة.";
+        Assert.Equal("قضية رقم 1520 لسنة 2026 – محكمة القاهرة الجديدة الابتدائية\nجلسة يوم الأربع 9/12/2026:\n" + line +
+                     "\nالجلسة الجاية يوم الأربع 20/1/2027 الساعة 9 الصبح.\nفي الجلسة الجاية: تقديم مذكرة",
+            CaseReply.Render(Other("2027-01-20", requirements: "تقديم مذكرة"), Texts(), line));
+    }
+
+    [Fact]
+    public void The_fallback_is_followed_by_the_next_hearing_too()
+    {
+        Assert.Equal("قضية رقم 1520 لسنة 2026 – محكمة القاهرة الجديدة الابتدائية\nجلسة يوم الأربع 9/12/2026:\n" +
+                     "اتسجّل قرار في جلستك. للتفاصيل اكتب أكلم المحامي\nالجلسة الجاية يوم الأربع 20/1/2027.",
+            CaseReply.Render(Other("2027-01-20", time: null), Texts(), null));
+    }
+
+    [Fact]
+    public void No_next_hearing_no_line()
+    {
+        Assert.Equal("قضية رقم 1520 لسنة 2026 – محكمة القاهرة الجديدة الابتدائية\nجلسة يوم الأربع 9/12/2026:\n" +
+                     "اتسجّل قرار في جلستك. للتفاصيل اكتب أكلم المحامي",
+            CaseReply.Render(Other(null), Texts(), null));
+    }
+
+    [Fact]
+    public void Another_decision_is_as_before()
+    {
+        // «اتأجلت لجلسة يوم …» says the next hearing itself: no second line
+        var adjourned = Other("2027-01-20") with { LastHearing = new LastHearing("2026-12-09", "adjourned", null, false) };
+        Assert.Equal("قضية رقم 1520 لسنة 2026 – محكمة القاهرة الجديدة الابتدائية\nجلسة يوم الأربع 9/12/2026:\n" +
+                     "اتأجلت لجلسة يوم الأربع 20/1/2027 الساعة 9 الصبح.",
+            CaseReply.Render(adjourned, Texts(), null));
+    }
+}
+
+/// <summary>v1.122: the testers in a conversation (the booking tests' Hazem, with a fake Watheq).</summary>
+public sealed partial class BookingFlowTests
+{
+    private void TestersOnly(string testers, params WatheqAnswer[] answers)
+    {
+        CaseStatusOn(answers);
+        _settings[CaseStatusDesk.SwitchKey] = "false";
+        _settings[CaseStatusDesk.TestersKey] = testers;
+    }
+
+    [Fact]
+    public async Task V122_a_tester_gets_the_case_question_with_the_switch_off()
+    {
+        TestersOnly(Number, Found(Adjourned));
+        await Say("السلام عليكم");
+
+        Assert.Equal([CaseTexts.AskLast4], Keys(await Say("قضيتي وصلت لإيه")));
+        var told = await Say("2375");
+        Assert.Equal([CaseTexts.Reply], Keys(told));
+        Assert.Single(_watheq!.Verified);
+    }
+
+    [Fact]
+    public async Task V122_a_sender_not_on_the_list_gets_B04_as_before()
+    {
+        TestersOnly(Hidden, Found(Adjourned)); // another sender is the tester
+        await Say("السلام عليكم");
+
+        var d = await Say("قضيتي وصلت لإيه");
+        Assert.DoesNotContain(CaseTexts.AskLast4, Keys(d));
+        Assert.Contains(TextKeys.ExistingMatter, Keys(d));
+        Assert.Empty(_watheq!.Verified);
+        Assert.Equal(0, _watheq.ReadyCalls);
+    }
+
+    [Fact]
+    public async Task V122_an_empty_list_changes_nothing()
+    {
+        TestersOnly("", Found(Adjourned));
+        await Say("السلام عليكم");
+
+        var d = await Say("قضيتي وصلت لإيه");
+        Assert.DoesNotContain(CaseTexts.AskLast4, Keys(d));
+        Assert.Equal(0, _watheq!.ReadyCalls);
+    }
+
+    [Fact]
+    public async Task V122_watheq_not_answering_a_tester_still_reaches_the_office()
+    {
+        TestersOnly(Number, new WatheqAnswer.Unavailable("unreachable"));
+        await Say("السلام عليكم");
+        await Say("قضيتي وصلت لإيه");
+
+        var d = await Say("2375");
+        Assert.Equal([TextKeys.ExistingMatter], Keys(d));
+        Assert.Equal(PendingTask.ExistingClientMessage, Assert.Single(d.Effects!.Tasks).Kind);
+    }
+
+    [Fact]
+    public async Task V122_watheq_not_ready_a_tester_is_never_asked_his_digits()
+    {
+        TestersOnly(Number, Found(Adjourned));
+        _watheq!.Ready = false;
+        await Say("السلام عليكم");
+
+        var d = await Say("قضيتي وصلت لإيه");
+        Assert.DoesNotContain(CaseTexts.AskLast4, Keys(d));
+        Assert.Contains(TextKeys.ExistingMatter, Keys(d));
+    }
+}
