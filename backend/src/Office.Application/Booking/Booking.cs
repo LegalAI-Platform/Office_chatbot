@@ -72,6 +72,30 @@ public static class CallApp
 
     /// <summary>The panel's and the calendar's name.</summary>
     public static string Name(string? app) => app switch { FaceTime => "FaceTime", Meet => "Google Meet", Phone => "مكالمة عادية", _ => "واتساب" };
+
+    // v1.122: the words that name each app (normalized as Courtesy.Normalize: ة→ه، أ→ا), Arabic and Franco
+    private static readonly (string App, string[] Words)[] Said =
+    [
+        (WhatsApp, ["واتس", "وتس", "واتساب", "whatsapp", "whats", "wats"]),
+        (FaceTime, ["فيس تايم", "فيستايم", "فيس تيم", "facetime", "face time", "ايفون", "iphone"]),
+        (Phone, ["تليفون", "تلفون", "مكالمه عاديه", "مكالمه تليفون", "phone", "موبايل عادي", "خط عادي"]),
+        (Meet, ["جوجل ميت", "ميتنج", "ميتينج", "google meet", "meet", "جوجل مييت"]),
+    ];
+
+    /// <summary>
+    /// v1.122 (Moaz's chat on the server, 2026-12-16: «علي تلفون عادي او جوجل ميتنج» under the call buttons was not taken, and he
+    /// was asked the same question four times without ever seeing the times): the apps his words name, each once.
+    /// </summary>
+    public static IReadOnlyList<string> Named(string? words)
+    {
+        if (string.IsNullOrWhiteSpace(words))
+        {
+            return [];
+        }
+
+        var said = " " + Office.Application.Understanding.Courtesy.Normalize(words) + " ";
+        return [.. Said.Where(a => a.Words.Any(w => said.Contains(w, StringComparison.Ordinal))).Select(a => a.App)];
+    }
 }
 
 /// <summary>The booking.* and office.* settings, read in every turn (the panel's changes count at once).</summary>

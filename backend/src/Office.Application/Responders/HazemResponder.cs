@@ -325,6 +325,7 @@ public sealed class HazemResponder(
 
         bool Active(string key) => texts.TryGetValue(key, out var t) && t.Active;
         plan.PhoneCallOn = Active(TextKeys.AskCallAppPhone) && Active(TextKeys.BtnAppPhone) && Active(TextKeys.BtnAppsList);
+        plan.CallAgainOn = Active(TextKeys.BookingCallAgain); // v1.122
         plan.OfficeWindow = bookingSettings.OfficeWindow; // v1.115: B-06 with the office's hours
         plan.AskNeedOn = Active(TextKeys.AskNeed) && Active(TextKeys.BtnServicesList) && Active(TextKeys.BtnTalkToOffice);
         plan.ClientButtonOn = Active(TextKeys.BtnExistingClient) && Active(TextKeys.ExistingClientFollow); // v1.116
@@ -457,6 +458,13 @@ public sealed class HazemResponder(
                     if (typedPress is null && understanding && typedReading.IsFallback)
                     {
                         typedPress = TypedChoice.ByWords(waiting, typedWords);
+                    }
+
+                    // v1.122 (Moaz, 2026-12-16: «علي تلفون عادي او جوجل ميتنج» under the call buttons, never taken): the one app he
+                    // names among the buttons is his choice, then the times
+                    if (typedPress is null && bookingOn)
+                    {
+                        typedPress = TypedChoice.App(waiting, raw, typedWords);
                     }
 
                     // v1.79 (the sweep: «لا خليها فيس تايم» under the times of a WhatsApp call got «هسجلها FaceTime» and nothing
@@ -3292,19 +3300,23 @@ public sealed class HazemResponder(
                 return;
             }
 
-            if (situation.RepliedLast(TextKeys.BookingStepAgain))
+            if (situation.RepliedLast(TextKeys.BookingStepAgain) || situation.RepliedLast(TextKeys.BookingCallAgain))
             {
                 HandToOffice(TextKeys.UnclearAgain, PendingTask.UnclearMessage);
                 return;
             }
 
-            plan.Say(TextKeys.BookingStepAgain);
+            // v1.122 (Moaz, 2026-12-16: «اختار من اللي تحت 👇 أو اكتبلي اليوم والساعة» over the call buttons, then «فين المواعيد»):
+            // under the call question, its own words: the times show once he picks how he is called
+            plan.Say(waiting.Kind == 'v' && plan.CallAgainOn
+                ? TextKeys.BookingCallAgain : TextKeys.BookingStepAgain);
             work = next;
         }
 
         /// <summary>v1.90: a step of the reply that answers what he said (not a greeting, not «مش واضح»).</summary>
         private static bool Answers(string key) =>
-            !IsGreeting(key) && key is not (TextKeys.Unclear or TextKeys.UnclearAgain or TextKeys.BookingStepAgain or TextKeys.HandoffWaiting);
+            !IsGreeting(key) && key is not (TextKeys.Unclear or TextKeys.UnclearAgain or TextKeys.BookingStepAgain or TextKeys.BookingCallAgain
+                or TextKeys.HandoffWaiting);
 
         private void Offer(bool askTopic = true)
         {
@@ -4312,6 +4324,9 @@ public sealed class HazemResponder(
 
         /// <summary>v1.49: the texts the new choices need are approved (a fallback or a missing title drops every button).</summary>
         public bool PhoneCallOn { get; set; }
+
+        /// <summary>v1.122: booking_call_again is active (the call question asked again in its own words).</summary>
+        public bool CallAgainOn { get; set; }
 
         public bool UrgentButtonOn { get; set; }
 

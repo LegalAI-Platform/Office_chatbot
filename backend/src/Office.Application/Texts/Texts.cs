@@ -223,6 +223,7 @@ public static class TextKeys
     public const string BookingTimePassed = "booking_time_passed";          // v1.67: the time he typed is already past today
     public const string BookingTimeTaken = "booking_time_taken";            // v1.67: the exact time he typed is not free
     public const string BookingStepAgain = "booking_step_again";            // v1.47 (B-32): the booking step waiting, again
+    public const string BookingCallAgain = "booking_call_again";            // v1.122: the call question waiting, again (the times come after it)
     public const string UrfChooseSlot = "urf_choose_slot";                  // the price, the documents and the free times
     public const string UrfSendDocuments = "urf_send_documents";            // after the receipt
     public const string UrfBringPaper = "urf_bring_paper";                  // v1.119: «تمام 🙏 يوم الميعاد لازم تجيبوا معاكم المكتب {{paper}}.»
