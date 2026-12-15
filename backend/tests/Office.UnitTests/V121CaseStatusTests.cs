@@ -343,8 +343,15 @@ public sealed partial class BookingFlowTests
         var picked = await Press("cs:3");
         Assert.Equal("ملف رقم WTQ-2026-0004\nمفيش جلسة متسجلة للقضية دي لسه. لو حابب تعرف أكتر، اكتب «أكلم المحامي».", Assert.Single(picked.Actions).Text);
 
-        await Say("قضيتي وصلت لإيه"); // within 5 minutes: no digits asked again, the token answers
+        // v1.122: his case just told, his words about it are another message (the office), never the case again
+        Assert.Contains(TextKeys.ExistingMatter, Keys(await Say("قضيتي وصلت لإيه")));
         Assert.Single(_watheq!.Verified);
+        Assert.Equal(0, _watheq.CasesCalls);
+
+        // the button still tells them again, within 5 minutes by the token (no digits asked again)
+        ClientButtonOn();
+        Assert.Equal([CaseTexts.Reply], Keys(await Press("sv:client")));
+        Assert.Single(_watheq.Verified);
         Assert.Equal(1, _watheq.CasesCalls);
     }
 

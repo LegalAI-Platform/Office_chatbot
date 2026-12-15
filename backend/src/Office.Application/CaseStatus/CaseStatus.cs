@@ -79,6 +79,13 @@ public enum CaseStep
     AskLast4,
     AskPhone,
     PickCase,
+
+    /// <summary>
+    /// v1.122 (Ahmed Amin's test on the server: «ايه ده ازاي حصل كده» and his complaint after it each got his case again): his
+    /// cases were just told (or that he has none). For <see cref="CaseStatusDesk.SessionLife"/> his words about them are another
+    /// message (B-04, the office), never the same answer again; the button «📁 أنا موكل حالي» still tells them again.
+    /// </summary>
+    Told,
 }
 
 /// <summary>
@@ -526,7 +533,7 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
         DateTimeOffset now, CancellationToken ct)
     {
         var s = await sessions.LoadAsync(turn.WaId, ct);
-        if (s is null || s.Step == CaseStep.None)
+        if (s is null || s.Step is CaseStep.None or CaseStep.Told)
         {
             return null;
         }
@@ -590,7 +597,7 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
                     : CaseInput.Picked(words, cases);
                 if (index >= 1 && index <= cases.Count)
                 {
-                    await sessions.SaveAsync(s with { Step = CaseStep.None, Cases = null, Asked = 0, UpdatedAt = now }, ct);
+                    await sessions.SaveAsync(s with { Step = CaseStep.Told, Cases = null, Asked = 0, UpdatedAt = now }, ct);
                     return await TellAsync([cases[index - 1]], texts, settings, ct, "case picked");
                 }
 
@@ -609,6 +616,13 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
         await sessions.SaveAsync(s with { Step = CaseStep.None, Cases = null, Asked = 0, UpdatedAt = now }, ct);
         return null;
     }
+
+    /// <summary>
+    /// v1.122: his cases were told him (or that he has none) less than <see cref="SessionLife"/> ago. His words about them now
+    /// («ايه ده ازاي حصل كده»، a complaint) are another message, answered the usual way (B-04: the office), not his cases again.
+    /// </summary>
+    public async Task<bool> ToldLatelyAsync(string waId, DateTimeOffset now, CancellationToken ct) =>
+        await sessions.LoadAsync(waId, ct) is { Step: CaseStep.Told } s && now - s.UpdatedAt < SessionLife;
 
     /// <summary>«قضيتي وصلت لإيه» or «📁 أنا موكل حالي»: his cases at once while his last check holds (5 minutes), else the question.</summary>
     public async Task<Outcome> StartAsync(string waId, IReadOnlyDictionary<string, ApprovedText> texts, HazemSettings settings,
@@ -668,7 +682,7 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
                 };
                 if (found.List.Count == 0)
                 {
-                    await sessions.SaveAsync(held, ct);
+                    await sessions.SaveAsync(held with { Step = CaseStep.Told }, ct);
                     return new Outcome([new ReplyStep(CaseTexts.NoCases)], "case status: no cases");
                 }
 
@@ -679,7 +693,7 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
                     return new Outcome([Pick(shown)], $"case status: {found.List.Count} cases, asked which");
                 }
 
-                await sessions.SaveAsync(held, ct);
+                await sessions.SaveAsync(held with { Step = CaseStep.Told }, ct);
                 return await TellAsync(found.List, texts, settings, ct, $"case status: {found.List.Count} case(s) told");
 
             case WatheqAnswer.NoMatch { AttemptsLeft: > 0 } wrong:
