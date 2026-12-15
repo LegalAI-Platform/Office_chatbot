@@ -226,6 +226,45 @@ public sealed partial class BookingFlowTests
         Assert.Equal(calls, _watheq.CasesCalls + _watheq.Verified.Count); // from the cases told: Watheq not asked again
     }
 
+    /// <summary>The server, 2026-12-16: «المطلوب ده م», then «المطلوب ده مطلوب مني انا اوفره ؟», each got the requirements line.</summary>
+    [Fact]
+    public async Task V122_an_item_already_told_is_never_told_again_the_office_has_it()
+    {
+        await CaseTold();
+        Asks("المطلوب ده م", "requirements");
+        Asks("المطلوب ده مطلوب مني انا اوفره ؟", "requirements");
+        Asks("الجلسة الجاية امتى", "next_hearing");
+        Assert.Equal(Title + "\nفي الجلسة الجاية: تقديم أصل عقد البيع", Assert.Single((await Say("المطلوب ده م")).Actions).Text);
+
+        var d = await Say("المطلوب ده مطلوب مني انا اوفره ؟");
+        Assert.DoesNotContain(CaseTexts.Reply, Keys(d));
+        Assert.Contains(TextKeys.ExistingMatter, Keys(d));
+        Assert.Equal(PendingTask.ExistingClientMessage, Assert.Single(d.Effects!.Tasks).Kind);
+
+        // another item is still told, once
+        Assert.Equal(Title + "\nالجلسة الجاية يوم الأحد 10/1/2027 الساعة 9 الصبح.", Assert.Single((await Say("الجلسة الجاية امتى")).Actions).Text);
+        Assert.DoesNotContain(CaseTexts.Reply, Keys(await Say("الجلسة الجاية امتى")));
+    }
+
+    [Fact]
+    public async Task V122_his_case_told_again_lets_each_item_be_told_once_more()
+    {
+        await CaseTold();
+        ClientButtonOn();
+        Asks("مطلوب مني ايه", "requirements");
+        Assert.Equal([CaseTexts.Reply], Keys(await Say("مطلوب مني ايه")));
+        Assert.Equal([CaseTexts.Reply], Keys(await Press("sv:client"))); // the whole case again
+        Assert.Equal(Title + "\nفي الجلسة الجاية: تقديم أصل عقد البيع", Assert.Single((await Say("مطلوب مني ايه")).Actions).Text);
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("", null)]
+    [InlineData("court,next_hearing", "court,next_hearing")]
+    [InlineData("court,judge,court", "court")]
+    public void V122_the_items_told_are_kept_as_codes(string? stored, string? again) =>
+        Assert.Equal(again, CaseFields.Join(CaseFields.Parse(stored)));
+
     [Fact]
     public async Task V122_an_item_watheq_did_not_give_goes_to_the_office()
     {
