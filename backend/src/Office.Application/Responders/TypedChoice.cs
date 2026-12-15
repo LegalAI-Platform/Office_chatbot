@@ -17,6 +17,37 @@ public static class TypedChoice
     public static IReadOnlyList<string> Titles(IReadOnlyList<InteractiveChoice> waiting) =>
         waiting.Select((c, i) => $"{i + 1}) {c.Title}{(c.Description is { Length: > 0 } d ? $" ({d})" : "")}").ToList();
 
+    /// <summary>
+    /// v1.122 (Moaz's chat on the server, 2026-12-16: «علي تلفون عادي او جوجل ميتنج» under the call buttons — WhatsApp, FaceTime, a
+    /// normal call — was not taken: the AI picked none of the two he named, and he never saw the times): under the call question,
+    /// the app the AI read when it is one of the buttons, else the ONE button his words name (a named app the office does not
+    /// offer, as Meet with no link, does not count). Two offered apps named and no reading: none (the AI or the question again).
+    /// </summary>
+    public static Interactive? App(IReadOnlyList<InteractiveChoice> waiting, RawClassification? ai, string? words)
+    {
+        var apps = waiting.Select(c => (Choice: c, Parsed: BookingChoice.Parse(c.Id))).Where(x => x.Parsed is { Kind: 'v', App: not null }).ToList();
+        if (apps.Count == 0)
+        {
+            return null;
+        }
+
+        if (ai?.CallApp is { } read && apps.FirstOrDefault(x => x.Parsed!.App == read) is { Choice: { } byAi })
+        {
+            return As(byAi);
+        }
+
+        // by the words only when they neither say no («مش واتساب») nor ask («الواتس ببلاش؟»): those are the AI's to read
+        var said = words is null ? "" : Courtesy.Normalize(words);
+        if (said.Length == 0 || said.Length > 80 || SaysNo(said) || AsksQuestion(words!, said))
+        {
+            return null;
+        }
+
+        var named = Office.Application.Booking.CallApp.Named(words);
+        var hits = apps.Where(x => named.Contains(x.Parsed!.App!)).ToList();
+        return hits.Count == 1 ? As(hits[0].Choice) : null;
+    }
+
     /// <summary>The waiting choice his words picked, as its press; null for none or a number outside the list.</summary>
     public static Interactive? Picked(IReadOnlyList<InteractiveChoice> waiting, RawClassification? ai) =>
         ai?.Picked is int n && n >= 1 && n <= waiting.Count ? As(waiting[n - 1]) : null;

@@ -419,6 +419,7 @@ public static class Conversational
         [TextKeys.AskCallApp] = "ask where the lawyer should call him: WhatsApp or FaceTime (two buttons follow your sentence) (if his last message already answered this in words you did not take, never say it is registered or done: say you did not catch it and ask again, with the choices)",
         [TextKeys.AskCallAppPhone] = "ask where the lawyer should call him at his appointment: WhatsApp, FaceTime, or a normal phone call from the office's number (three buttons follow your sentence) (if his last message already answered this in words you did not take, never say it is registered or done: say you did not catch it and ask again, with the choices)",
         [TextKeys.BookingStepAgain] = "ask him kindly to pick from the choices below, or to write the day and time that suit him (the choices follow your sentence); never say a choice of his is registered or done: it was not taken",
+        [TextKeys.BookingCallAgain] = "tell him kindly that the free times show right after he picks where the lawyer should call him, and ask him to pick it from the buttons below (they follow your sentence); never say a choice of his is registered or done: it was not taken",
         [TextKeys.BookingChooseSlot] = "ask him to pick the time that suits him from the list (the list follows your sentence) (if his last message already answered this in words you did not take, never say it is registered or done: say you did not catch it and ask again, with the choices)",
         // v1.68 (the owner's test: «بكرة الساعة 10 الصبح» was held, and the writer asked him for a time again): the name question
         // after a hold goes as approved, never in the writer's words
@@ -498,7 +499,7 @@ public static class Conversational
     /// never say a choice is registered.
     /// </summary>
     private static readonly HashSet<string> ChoiceQuestions =
-        [TextKeys.AskCallApp, TextKeys.AskCallAppPhone, TextKeys.BookingStepAgain, TextKeys.BookingChooseSlot];
+        [TextKeys.AskCallApp, TextKeys.AskCallAppPhone, TextKeys.BookingStepAgain, TextKeys.BookingCallAgain, TextKeys.BookingChooseSlot];
 
     /// <summary>v1.111: a question of choices the flow asks again on purpose (v1.66): told again as approved, never a repeat.</summary>
     public static bool IsChoiceQuestion(string key) => ChoiceQuestions.Contains(key);
