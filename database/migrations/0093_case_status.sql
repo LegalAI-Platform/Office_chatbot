@@ -1,5 +1,5 @@
--- 0093_case_status: DECISIONS v1.121 (B-04.1). The owner Ahmed Amin (2026-12-15: «موافق، ابدأ»; the co-owner Mohamed Emad has not
--- reviewed it yet) opens one exception to B-04: «قضيتي وصلت لإيه» is answered from Watheq, the office's case system,
+-- 0093_case_status: DECISIONS v1.121 (B-04.1). The owners (Ahmed Amin, 2026-12-15: «موافق، ابدأ»; Mohamed Emad agreed, as Ahmed
+-- relayed it the same day) open one exception to B-04: «قضيتي وصلت لإيه» is answered from Watheq, the office's case system,
 -- once the client proves who he is (the last 4 digits of his national ID; a sender whose WhatsApp hides his number, also the phone
 -- the office has, the first time only).
 --
