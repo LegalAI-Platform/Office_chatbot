@@ -137,6 +137,9 @@ services:
       timeout: 5s
       retries: 10
       start_period: 20s
+    # Ceilings (2026-12-15, Watheq on the same server): peak 229 MB in the server's first 15 days. See docs/runbooks/watheq.md.
+    mem_limit: 1g
+    cpus: 1.5
     networks: [office_net]
 
   redis:
@@ -162,6 +165,8 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+    mem_limit: 384m # above redis.conf's maxmemory 256mb (peak 8 MB)
+    cpus: 0.5
     networks: [office_net]
 
   # S3-compatible object storage for the test environment.
@@ -191,6 +196,8 @@ services:
       timeout: 5s
       retries: 10
       start_period: 10s
+    mem_limit: 256m # peak 50 MB
+    cpus: 1
     networks: [office_net]
 
   # One-shot: cluster layout, buckets, access keys, policies, lifecycle. Idempotent.
@@ -260,6 +267,8 @@ services:
       timeout: 5s
       retries: 30
       start_period: 120s
+    mem_limit: 1536m # peak 916 MB
+    cpus: 1.5
     networks: [office_net]
 
   # .NET backend: the brain (DECISIONS v1.3). n8n calls it at http://api:8080 and it calls
@@ -339,8 +348,10 @@ services:
     tmpfs: [/tmp]
     cap_drop: [ALL]
     mem_limit: 1g
+    cpus: 1.5
     pids_limit: 256
-    networks: [office_net, chatwoot_net]
+    # watheq_link (2026-12-15): Watheq's nginx, for «قضيتي وصلت لإيه» (WATHEQ_BASE_URL=http://watheq-nginx/api/integrations/hazem).
+    networks: [office_net, chatwoot_net, watheq_link]
 
   # TASK 02b (DECISIONS v1.19, T-03): WAHA, a second WhatsApp channel FOR TESTING ONLY, on a spare number, until Meta
   # approves the account (profile "waha", never started by `up`). It is not an official API: WhatsApp can ban the number
@@ -441,6 +452,8 @@ services:
       interval: 10s
       timeout: 5s
       retries: 12
+    mem_limit: 512m # peak 142 MB
+    cpus: 1
     networks: [chatwoot_net]
 
   chatwoot-redis:
@@ -461,6 +474,8 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+    mem_limit: 256m # peak 24 MB
+    cpus: 0.5
     networks: [chatwoot_net]
 
   # Creates or migrates Chatwoot's database, then exits (idempotent; runs on every `up`).
@@ -499,6 +514,8 @@ services:
       timeout: 5s
       retries: 20
       start_period: 60s
+    mem_limit: 1g # peak 446 MB
+    cpus: 1.5
 
   chatwoot-sidekiq:
     <<: *chatwoot
@@ -509,6 +526,8 @@ services:
     depends_on:
       chatwoot-init:
         condition: service_completed_successfully
+    mem_limit: 1g # peak 610 MB
+    cpus: 1
 
   # TASK 13 (v1.18): the edge. The tunnels reach this nginx, never n8n itself: it lets through Meta's WhatsApp
   # webhook only (infra/edge/nginx.conf); n8n's login page and API answer 404 from the internet.
@@ -533,7 +552,8 @@ services:
       interval: 15s
       timeout: 5s
       retries: 5
-    networks: [office_net, chatwoot_net, tunnel_net] # TASK 14: chatwoot_net for chat.<domain>
+    # TASK 14: chatwoot_net for chat.<domain>; watheq_link (2026-12-15) for watheq.<domain>, Watheq's own nginx
+    networks: [office_net, chatwoot_net, tunnel_net, watheq_link]
 
   # Cloudflare Quick Tunnel: no account needed, random https://*.trycloudflare.com
   # URL that changes on every start. Forwards to the edge only (Meta's webhook).
@@ -575,6 +595,8 @@ services:
       timeout: 5s
       retries: 10
       start_period: 15s
+    mem_limit: 256m # peak 53 MB
+    cpus: 0.5
     networks: [tunnel_net]   # TASK 13: the edge only; never n8n, the API or the databases
 
   # One-off commands: healthcheck, backup, restore, gen-secrets.
@@ -922,6 +944,12 @@ networks:
   # v1.107: docker-proxy with Alloy and cAdvisor only, no way out.
   docker_proxy_net:
     name: docker_proxy_net
+    internal: true
+  # 2026-12-15: Watheq (the office's case system, its own compose project) on the same server. Its nginx joins this
+  # network as watheq-nginx: the edge reaches it for watheq.<domain>, the api for «قضيتي وصلت لإيه». Nothing else of
+  # Watheq's (its backend, database, documents) is on it, and it has no way out. docs/runbooks/watheq.md.
+  watheq_link:
+    name: watheq_link
     internal: true
 
 volumes:
