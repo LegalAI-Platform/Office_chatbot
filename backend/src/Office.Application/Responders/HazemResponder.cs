@@ -710,6 +710,14 @@ public sealed class HazemResponder(
                         flow.RespondToUrf(null); // v1.90: the AI could not read them: the ages the code found, as before
                     }
                     else if (caseOn && classification is { Intent: Intent.ExistingMatter, IsFallback: false }
+                             && CaseFields.From(classification.Call?.Answer?.CaseField) is { } field
+                             && await caseStatus!.FieldAsync(turn.WaId, field, texts, settings, now, ct) is { } item)
+                    {
+                        // v1.122: his case just told, he asks one item of it («الجلسة الجاية امتى»): its lines, not the office
+                        plan.Steps.AddRange(item.Steps);
+                        caseNotes.Add(item.Note);
+                    }
+                    else if (caseOn && classification is { Intent: Intent.ExistingMatter, IsFallback: false }
                              && !await caseStatus!.ToldLatelyAsync(turn.WaId, now, ct) // v1.122: told once, then the usual way
                              && await caseStatus!.StartAsync(turn.WaId, texts, settings, now, ct) is { Unavailable: false } asked)
                     {

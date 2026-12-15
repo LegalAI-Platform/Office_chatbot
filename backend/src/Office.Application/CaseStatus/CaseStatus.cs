@@ -89,6 +89,33 @@ public enum CaseStep
 }
 
 /// <summary>
+/// v1.122 (the owner: «الحاجات اللي ينفع تتقال له… حل عام»): the one item of his own case he asks about after it was told
+/// (the AI's case_field), answered by its own lines of the approved texts from the cases just told: no new text, no AI.
+/// </summary>
+public enum CaseField
+{
+    Court,
+    CaseNumber,
+    NextHearing,
+    Requirements,
+    LastDecision,
+}
+
+public static class CaseFields
+{
+    /// <summary>The AI's case_field («next_hearing»…); null for null or a value outside the list.</summary>
+    public static CaseField? From(string? code) => code switch
+    {
+        "court" => CaseField.Court,
+        "case_number" => CaseField.CaseNumber,
+        "next_hearing" => CaseField.NextHearing,
+        "requirements" => CaseField.Requirements,
+        "last_decision" => CaseField.LastDecision,
+        _ => null,
+    };
+}
+
+/// <summary>
 /// One sender's place in the case question (hazem.case_status_sessions). <see cref="Linked"/>: Watheq knows this sender (a username
 /// sender's phone was matched once). <see cref="Cases"/>: kept only while he picks one of 3 or more.
 /// </summary>
@@ -361,24 +388,78 @@ public static partial class CaseReply
     public static string Clean(string value) =>
         value.Replace('[', '(').Replace(']', ')').Replace('{', '(').Replace('}', ')').Trim();
 
+    /// <summary>
+    /// v1.122: Watheq said something that answers <paramref name="field"/> for this case (else his question goes the usual way).
+    /// </summary>
+    public static bool Has(WatheqCase c, CaseField field) => field switch
+    {
+        CaseField.Court => !string.IsNullOrWhiteSpace(c.Court),
+        CaseField.CaseNumber => !string.IsNullOrWhiteSpace(c.CaseNumber) || !string.IsNullOrWhiteSpace(c.FileNumber),
+        CaseField.NextHearing => c.AwaitingDecision is { } a && Date(a.Date) is not null || Date(c.NextHearing?.Date) is not null,
+        CaseField.Requirements => !string.IsNullOrWhiteSpace(c.NextHearing?.Requirements) && c.AwaitingDecision is null
+                                  && c.LastHearing?.Decision != "reserved_for_judgment",
+        CaseField.LastDecision => c.AwaitingDecision is null && Date(c.LastHearing?.Date) is not null,
+        _ => false,
+    };
+
+    /// <summary>
+    /// v1.122: only the lines of the case's block that answer <paramref name="field"/>, under its title (the court and the number
+    /// are the title itself). The same approved texts as <see cref="Render(WatheqCase, IReadOnlyDictionary{string, ApprovedText}, string?)"/>.
+    /// </summary>
+    public static string Render(WatheqCase c, IReadOnlyDictionary<string, ApprovedText> texts, string? otherLine, CaseField field)
+    {
+        string? T(string key, params (string Slot, string? Value)[] fill) => Line(texts, key, fill);
+        var next = c.NextHearing;
+        var nextDate = Date(next?.Date);
+        var nextTime = Time(next?.Time);
+        var lines = new List<string?> { Title(c, texts) };
+        switch (field)
+        {
+            case CaseField.NextHearing when c.AwaitingDecision is { } awaiting && Date(awaiting.Date) is { } awaited:
+                lines.Add(T(CaseTexts.Awaiting, ("date", awaited)));
+                break;
+            case CaseField.NextHearing when nextDate is not null:
+                lines.Add(nextTime is null ? T(CaseTexts.NextNoTime, ("date", nextDate)) : T(CaseTexts.Next, ("date", nextDate), ("time", nextTime)));
+                break;
+            case CaseField.Requirements:
+                lines.Add(T(CaseTexts.Requirements, ("requirements", next?.Requirements)));
+                break;
+            case CaseField.LastDecision when c.LastHearing is { } last && Date(last.Date) is { } held:
+                lines.Add(T(CaseTexts.Session, ("date", held)));
+                lines.Add(Decision(last, nextDate, nextTime, otherLine, T) ?? T(CaseTexts.OtherFallback));
+                break;
+        }
+
+        return string.Join("\n", lines.Where(l => !string.IsNullOrWhiteSpace(l)));
+    }
+
+    /// <summary>«قضية رقم 1520 لسنة 2026 – محكمة …» (or the file's number, with or without the court).</summary>
+    private static string? Title(WatheqCase c, IReadOnlyDictionary<string, ApprovedText> texts)
+    {
+        string? T(string key, params (string Slot, string? Value)[] fill) => Line(texts, key, fill);
+        var court = string.IsNullOrWhiteSpace(c.Court) ? null : c.Court;
+        return !string.IsNullOrWhiteSpace(c.CaseNumber)
+            ? court is null ? T(CaseTexts.TitleNoCourt, ("case_number", c.CaseNumber)) : T(CaseTexts.Title, ("case_number", c.CaseNumber), ("court", court))
+            : court is null ? T(CaseTexts.FileTitleNoCourt, ("file_number", c.FileNumber)) : T(CaseTexts.FileTitle, ("file_number", c.FileNumber), ("court", court));
+    }
+
+    private static string? Line(IReadOnlyDictionary<string, ApprovedText> texts, string key, (string Slot, string? Value)[] fill)
+    {
+        if (fill.Any(f => string.IsNullOrWhiteSpace(f.Value)) || !texts.TryGetValue(key, out var t) || !t.Active)
+        {
+            return null;
+        }
+
+        return TextRenderer.Render(t, fill.ToDictionary(f => f.Slot, f => Clean(f.Value!), StringComparer.Ordinal)).Text;
+    }
+
     /// <summary>The case's block; <paramref name="otherLine"/>: the AI's plain line for a decision «أخرى» (null: the fallback).</summary>
     public static string Render(WatheqCase c, IReadOnlyDictionary<string, ApprovedText> texts, string? otherLine)
     {
         var lines = new List<string?>();
-        string? T(string key, params (string Slot, string? Value)[] fill)
-        {
-            if (fill.Any(f => string.IsNullOrWhiteSpace(f.Value)) || !texts.TryGetValue(key, out var t) || !t.Active)
-            {
-                return null;
-            }
+        string? T(string key, params (string Slot, string? Value)[] fill) => Line(texts, key, fill);
 
-            return TextRenderer.Render(t, fill.ToDictionary(f => f.Slot, f => Clean(f.Value!), StringComparer.Ordinal)).Text;
-        }
-
-        var court = string.IsNullOrWhiteSpace(c.Court) ? null : c.Court;
-        lines.Add(!string.IsNullOrWhiteSpace(c.CaseNumber)
-            ? court is null ? T(CaseTexts.TitleNoCourt, ("case_number", c.CaseNumber)) : T(CaseTexts.Title, ("case_number", c.CaseNumber), ("court", court))
-            : court is null ? T(CaseTexts.FileTitleNoCourt, ("file_number", c.FileNumber)) : T(CaseTexts.FileTitle, ("file_number", c.FileNumber), ("court", court)));
+        lines.Add(Title(c, texts));
 
         var next = c.NextHearing;
         var nextDate = Date(next?.Date);
@@ -597,7 +678,7 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
                     : CaseInput.Picked(words, cases);
                 if (index >= 1 && index <= cases.Count)
                 {
-                    await sessions.SaveAsync(s with { Step = CaseStep.Told, Cases = null, Asked = 0, UpdatedAt = now }, ct);
+                    await sessions.SaveAsync(s with { Step = CaseStep.Told, Cases = [cases[index - 1]], Asked = 0, UpdatedAt = now }, ct);
                     return await TellAsync([cases[index - 1]], texts, settings, ct, "case picked");
                 }
 
@@ -623,6 +704,36 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
     /// </summary>
     public async Task<bool> ToldLatelyAsync(string waId, DateTimeOffset now, CancellationToken ct) =>
         await sessions.LoadAsync(waId, ct) is { Step: CaseStep.Told } s && now - s.UpdatedAt < SessionLife;
+
+    /// <summary>
+    /// v1.122 (the owner: «قضيتي في محكمة ايه… الحاجات اللي ينفع تتقال له»): his cases were just told and he asks one item of them
+    /// («الجلسة الجاية امتى»): only its lines, from the cases told (no call to Watheq, no new text). Null when his cases were not
+    /// just told, or Watheq said nothing that answers it («مطلوب مني ايه» with nothing due): his question goes the usual way.
+    /// </summary>
+    public async Task<Outcome?> FieldAsync(string waId, CaseField field, IReadOnlyDictionary<string, ApprovedText> texts,
+        HazemSettings settings, DateTimeOffset now, CancellationToken ct)
+    {
+        if (await sessions.LoadAsync(waId, ct) is not { Step: CaseStep.Told, Cases: { Count: > 0 } told } s || now - s.UpdatedAt >= SessionLife)
+        {
+            return null;
+        }
+
+        var answering = told.Where(c => CaseReply.Has(c, field)).ToList();
+        if (answering.Count == 0)
+        {
+            return null;
+        }
+
+        await sessions.SaveAsync(s with { UpdatedAt = now }, ct);
+        var code = field switch
+        {
+            CaseField.CaseNumber => "case_number",
+            CaseField.NextHearing => "next_hearing",
+            CaseField.LastDecision => "last_decision",
+            _ => field.ToString().ToLowerInvariant(),
+        };
+        return await TellAsync(answering, texts, settings, ct, $"case status: {code} told", field);
+    }
 
     /// <summary>«قضيتي وصلت لإيه» or «📁 أنا موكل حالي»: his cases at once while his last check holds (5 minutes), else the question.</summary>
     public async Task<Outcome> StartAsync(string waId, IReadOnlyDictionary<string, ApprovedText> texts, HazemSettings settings,
@@ -693,7 +804,7 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
                     return new Outcome([Pick(shown)], $"case status: {found.List.Count} cases, asked which");
                 }
 
-                await sessions.SaveAsync(held with { Step = CaseStep.Told }, ct);
+                await sessions.SaveAsync(held with { Step = CaseStep.Told, Cases = found.List }, ct);
                 return await TellAsync(found.List, texts, settings, ct, $"case status: {found.List.Count} case(s) told");
 
             case WatheqAnswer.NoMatch { AttemptsLeft: > 0 } wrong:
@@ -729,14 +840,15 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
 
     /// <summary>One or two cases, one message: each block from the approved texts (the «أخرى» line from the AI, held by code).</summary>
     private async Task<Outcome> TellAsync(IReadOnlyList<WatheqCase> cases, IReadOnlyDictionary<string, ApprovedText> texts,
-        HazemSettings settings, CancellationToken ct, string note)
+        HazemSettings settings, CancellationToken ct, string note, CaseField? only = null)
     {
         var usage = new List<AiUsage>();
         var blocks = new List<string>();
         foreach (var c in cases)
         {
             string? other = null;
-            if (c.LastHearing is { Decision: "other", DecisionText: { Length: > 0 } said } && simplifier is not null && c.AwaitingDecision is null)
+            if (c.LastHearing is { Decision: "other", DecisionText: { Length: > 0 } said } && simplifier is not null && c.AwaitingDecision is null
+                && only is null or CaseField.LastDecision)
             {
                 var (masked, values) = DecisionMask.Mask(said);
                 var simplified = await simplifier.SimplifyAsync(masked, settings, ct);
@@ -749,7 +861,7 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
                 note += other is null ? $"; other decision: fallback ({simplified.Failure ?? "guard"})" : "; other decision: simplified";
             }
 
-            blocks.Add(CaseReply.Render(c, texts, other));
+            blocks.Add(only is { } field ? CaseReply.Render(c, texts, other, field) : CaseReply.Render(c, texts, other));
         }
 
         return new Outcome([new ReplyStep(CaseTexts.Reply, Fill: new Dictionary<string, string> { ["cases"] = string.Join("\n\n", blocks) })],

@@ -248,7 +248,9 @@ public sealed class UnderstandingTests
             [UnderstandingV2.SwitchKey] = "true", [Office.Application.Urf.UrfCaseSaid.SwitchKey] = "true",
         });
         Assert.Equal("classify-v27", OpenAiIntentClassifier.VersionFor(off));
-        Assert.Equal("classify-v34", OpenAiIntentClassifier.VersionFor(on));
+        Assert.Equal("classify-v35", OpenAiIntentClassifier.VersionFor(on)); // v1.122: v34 and case_field
+        Assert.Contains("case_field", ((System.Text.Json.Nodes.JsonArray)OpenAiIntentClassifier.SchemaFor(on)["required"]!).Select(n => (string)n!));
+        Assert.DoesNotContain("case_field", ((System.Text.Json.Nodes.JsonArray)OpenAiIntentClassifier.SchemaFor(off)["required"]!).Select(n => (string)n!));
         Assert.Equal(TimeSpan.FromSeconds(15), OpenAiIntentClassifier.BudgetFor(OpenAiIntentClassifier.DefaultBudget, off));
         Assert.Equal(TimeSpan.FromSeconds(30), OpenAiIntentClassifier.BudgetFor(OpenAiIntentClassifier.DefaultBudget, on));
         Assert.Contains("urf_guardian", ((System.Text.Json.Nodes.JsonArray)OpenAiIntentClassifier.SchemaFor(off)["required"]!).Select(n => (string)n!));

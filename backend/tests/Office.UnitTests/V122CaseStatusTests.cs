@@ -203,6 +203,92 @@ public sealed partial class BookingFlowTests
         Assert.Equal(0, _watheq!.ReadyCalls);
     }
 
+    private const string Title = "قضية رقم 1520 لسنة 2026 – محكمة القاهرة الجديدة الابتدائية";
+
+    private void Asks(string words, string? field) =>
+        _script[words] = new("existing_matter", null, "unknown", null, 0.9, CaseField: field);
+
+    [Theory]
+    [InlineData("قضيتي في محكمة ايه", "court", Title)]
+    [InlineData("رقم القضية كام", "case_number", Title)]
+    [InlineData("الجلسة الجاية امتى", "next_hearing", Title + "\nالجلسة الجاية يوم الأحد 10/1/2027 الساعة 9 الصبح.")]
+    [InlineData("مطلوب مني ايه", "requirements", Title + "\nفي الجلسة الجاية: تقديم أصل عقد البيع")]
+    [InlineData("القاضي قال ايه", "last_decision", Title + "\nجلسة يوم الأربع 9/12/2026:\nاتأجلت لجلسة يوم الأحد 10/1/2027 الساعة 9 الصبح.")]
+    public async Task V122_after_his_case_one_item_he_asks_is_its_own_lines_only(string words, string field, string expected)
+    {
+        await CaseTold();
+        var calls = _watheq!.CasesCalls + _watheq.Verified.Count;
+        Asks(words, field);
+
+        var d = await Say(words);
+        Assert.Equal(expected, Assert.Single(d.Actions).Text);
+        Assert.Empty(d.Effects?.Tasks ?? []);
+        Assert.Equal(calls, _watheq.CasesCalls + _watheq.Verified.Count); // from the cases told: Watheq not asked again
+    }
+
+    [Fact]
+    public async Task V122_an_item_watheq_did_not_give_goes_to_the_office()
+    {
+        TestersOnly(Number, Found(Reserved)); // reserved for judgment: nothing due from him
+        await Say("السلام عليكم");
+        await Say("قضيتي وصلت لإيه");
+        await Say("1234");
+        Asks("مطلوب مني ايه", "requirements");
+
+        var d = await Say("مطلوب مني ايه");
+        Assert.Contains(TextKeys.ExistingMatter, Keys(d));
+        Assert.Equal(PendingTask.ExistingClientMessage, Assert.Single(d.Effects!.Tasks).Kind);
+    }
+
+    [Fact]
+    public async Task V122_one_item_asked_first_is_his_whole_case_after_the_digits()
+    {
+        TestersOnly(Number, Found(Adjourned));
+        Asks("الجلسة الجاية امتى", "next_hearing");
+        await Say("السلام عليكم");
+        Assert.Equal([CaseTexts.AskLast4], Keys(await Say("الجلسة الجاية امتى")));
+        Assert.StartsWith(Title + "\nجلسة يوم الأربع 9/12/2026:", Assert.Single((await Say("1234")).Actions).Text);
+    }
+
+    [Fact]
+    public async Task V122_with_two_cases_the_item_of_each_that_has_it()
+    {
+        TestersOnly(Number, Found(Adjourned, Reserved));
+        await Say("السلام عليكم");
+        await Say("قضيتي وصلت لإيه");
+        await Say("1234");
+        Asks("الجلسة الجاية امتى", "next_hearing");
+        Asks("مطلوب مني ايه", "requirements");
+
+        Assert.Equal(Title + "\nالجلسة الجاية يوم الأحد 10/1/2027 الساعة 9 الصبح.\n\nملف رقم WTQ-2026-0003\nالجلسة الجاية يوم الأحد 10/1/2027.",
+            Assert.Single((await Say("الجلسة الجاية امتى")).Actions).Text);
+        Assert.Equal(Title + "\nفي الجلسة الجاية: تقديم أصل عقد البيع", Assert.Single((await Say("مطلوب مني ايه")).Actions).Text);
+    }
+
+    [Fact]
+    public async Task V122_an_item_half_an_hour_later_asks_the_digits_again()
+    {
+        await CaseTold();
+        _now = _now.AddMinutes(31);
+        Asks("الجلسة الجاية امتى", "next_hearing");
+        Assert.Equal([CaseTexts.AskLast4], Keys(await Say("الجلسة الجاية امتى")));
+    }
+
+    [Theory]
+    [InlineData("court", CaseField.Court)]
+    [InlineData("case_number", CaseField.CaseNumber)]
+    [InlineData("next_hearing", CaseField.NextHearing)]
+    [InlineData("requirements", CaseField.Requirements)]
+    [InlineData("last_decision", CaseField.LastDecision)]
+    public void V122_the_ai_case_field_codes(string code, CaseField field) => Assert.Equal(field, CaseFields.From(code));
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("judge")]
+    [InlineData("Court")]
+    public void V122_a_case_field_outside_the_list_is_none(string? code) => Assert.Null(CaseFields.From(code));
+
     /// <summary>The server, 2026-12-15: his case told, then two messages about it, each answered with his case again.</summary>
     private async Task CaseTold()
     {
