@@ -234,9 +234,15 @@ public sealed class HazemResponder(
     /// While Hazem answers test numbers only: the client's key (a number or a BSUID) or, v1.37 (TASK 15), his WhatsApp
     /// username written as «@username» (a BSUID cannot be read on the phone).
     /// </summary>
-    public static bool IsTestRecipient(HazemSettings settings, Turn turn)
+    public static bool IsTestRecipient(HazemSettings settings, Turn turn) => IsListed(settings, RecipientsKey, turn);
+
+    /// <summary>
+    /// The sender is named in a comma-separated setting (hazem.recipients; v1.122, hazem.case_status_testers): his key (a number
+    /// or a BSUID) or his WhatsApp username written as «@username».
+    /// </summary>
+    public static bool IsListed(HazemSettings settings, string key, Turn turn)
     {
-        var list = settings.List(RecipientsKey);
+        var list = settings.List(key);
         return list.Contains(turn.WaId)
                || turn.ContactUsername is { Length: > 0 } u && list.Any(x => string.Equals(x, "@" + u, StringComparison.OrdinalIgnoreCase));
     }
@@ -333,8 +339,9 @@ public sealed class HazemResponder(
         plan.CaseSaidOn = settings.Flag(UnderstandingV2.SwitchKey) && settings.Flag(UrfCaseSaid.SwitchKey);
         // TASK 12 (B-18): the reminders run whenever their texts are approved, the booking from WhatsApp on or off.
         var remindersOn = booking is not null && ReminderTexts.Keys.All(k => texts.TryGetValue(k, out var t) && t.Active);
-        // v1.121 (B-04.1): «قضيتي وصلت لإيه» answered from Watheq, with hazem.case_status on and its texts approved; off: B-04 as before
-        var caseOn = caseStatus is not null && CaseStatusDesk.On(settings, texts);
+        // v1.121 (B-04.1): «قضيتي وصلت لإيه» answered from Watheq, with hazem.case_status on and its texts approved; off: B-04 as before.
+        // v1.122: the switch off, the senders in hazem.case_status_testers have it all the same (a test on the live server).
+        var caseOn = caseStatus is not null && CaseStatusDesk.OnFor(settings, texts, turn);
         var caseUsage = new List<Costs.AiUsage>();
         var caseNotes = new List<string>();
         if (caseOn && CaseInput.IsTalkToLawyer(turn))

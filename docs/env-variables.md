@@ -71,6 +71,8 @@ contains `CHANGE_ME`, or has the wrong format.
 | `responder` | `hazem` (TASK 04). `echo` only inside `hazem-e2e` for the TASK 02/03 loop; the healthcheck fails otherwise |
 | `hazem.recipients` | comma-separated `wa_id` list Hazem answers (test numbers) |
 | `hazem.open_to_all` | `false`. `true` = Hazem answers **every** number — the owner's decision only (CLAUDE.md); healthcheck WARN |
+| `hazem.case_status` | `false` (DECISIONS v1.121, B-04.1). `true` = «قضيتي وصلت لإيه» is answered from Watheq for **every** client (needs `WATHEQ_BASE_URL`, `WATHEQ_API_KEY` and all 33 `case_status_*` texts on): the owner's decision only |
+| `hazem.case_status_testers` | empty (v1.122). Comma-separated `wa_id` list (as WhatsApp sends it, `2010…`), BSUID or `@username` that gets the case question while `hazem.case_status` is `false`: a test on the live server. Everyone else: B-04 as before |
 | `ai.min_confidence` | `0.6`: below it a turn is treated as unclear |
 | `ai.stub_enabled`, `ai.stub_base_url` | `false` / empty. Only inside `hazem-e2e`, and honoured only when `ENVIRONMENT=test` |
 | `echo.enabled`, `echo.recipients` | the TASK 02/03 test echo (`false` / empty) |
