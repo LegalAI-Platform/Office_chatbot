@@ -248,11 +248,11 @@ public sealed class UnderstandingTests
             [UnderstandingV2.SwitchKey] = "true", [Office.Application.Urf.UrfCaseSaid.SwitchKey] = "true",
         });
         Assert.Equal("classify-v27", OpenAiIntentClassifier.VersionFor(off));
-        Assert.Equal("classify-v37", OpenAiIntentClassifier.VersionFor(on)); // v1.122: v34 and case_field (v35, v36), the hearings (v37)
+        Assert.Equal("classify-v38", OpenAiIntentClassifier.VersionFor(on)); // v1.122: v34 and case_field (v35, v36), the hearings (v37), several (v38)
         Assert.Contains("case_field", ((System.Text.Json.Nodes.JsonArray)OpenAiIntentClassifier.SchemaFor(on)["required"]!).Select(n => (string)n!));
         Assert.DoesNotContain("case_field", ((System.Text.Json.Nodes.JsonArray)OpenAiIntentClassifier.SchemaFor(off)["required"]!).Select(n => (string)n!));
-        Assert.Contains("hearing_back", ((System.Text.Json.Nodes.JsonArray)OpenAiIntentClassifier.SchemaFor(on)["required"]!).Select(n => (string)n!));
-        Assert.DoesNotContain("hearing_order", ((System.Text.Json.Nodes.JsonArray)OpenAiIntentClassifier.SchemaFor(off)["required"]!).Select(n => (string)n!));
+        Assert.Contains("hearing_picks", ((System.Text.Json.Nodes.JsonArray)OpenAiIntentClassifier.SchemaFor(on)["required"]!).Select(n => (string)n!));
+        Assert.DoesNotContain("hearing_picks", ((System.Text.Json.Nodes.JsonArray)OpenAiIntentClassifier.SchemaFor(off)["required"]!).Select(n => (string)n!));
         Assert.Equal(TimeSpan.FromSeconds(15), OpenAiIntentClassifier.BudgetFor(OpenAiIntentClassifier.DefaultBudget, off));
         Assert.Equal(TimeSpan.FromSeconds(30), OpenAiIntentClassifier.BudgetFor(OpenAiIntentClassifier.DefaultBudget, on));
         Assert.Contains("urf_guardian", ((System.Text.Json.Nodes.JsonArray)OpenAiIntentClassifier.SchemaFor(off)["required"]!).Select(n => (string)n!));
@@ -290,6 +290,19 @@ public sealed class UnderstandingTests
         var facts = Office.Application.Urf.UrfFacts.Of(raw.CaseSaid);
         Assert.Equal(("father", (string?)null, 30, 25), (facts.Asked?.Value, facts.Guardian, facts.HusbandAge, facts.WifeAge));
         Assert.Equal([Office.Application.Urf.UrfStep.Guardian], facts.Withdrawn); // v1.87: the brother taken back AND the father asked: both kept
+    }
+
+    [Fact]
+    public void V122_the_hearings_he_names_by_their_place_in_his_order() // the owner, 2026-12-17: «اول جلسه خالص… بعدها اخر جلسه»
+    {
+        var (raw, failure) = OpenAiIntentClassifier.Parse("""
+            {"intent":"existing_matter","confidence":0.9,"case_field":"one_hearing","hearing_picks":[
+              {"order":1,"from_end":null,"back":null},{"order":null,"from_end":1,"back":null},{"order":null,"from_end":null,"back":null}]}
+            """);
+        Assert.Null(failure);
+        Assert.Equal([new Office.Application.CaseStatus.HearingPick(1, null, null), new Office.Application.CaseStatus.HearingPick(null, 1, null)],
+            raw!.HearingPicks!); // a pick with no count is dropped
+        Assert.Null(OpenAiIntentClassifier.Parse("""{"intent":"other","confidence":0.9,"hearing_picks":null}""").Answer!.HearingPicks);
     }
 
     [Fact]

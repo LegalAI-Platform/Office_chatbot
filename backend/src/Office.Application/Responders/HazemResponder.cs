@@ -104,7 +104,7 @@ public sealed class HazemResponder(
     /// </summary>
     private static CaseAsk? FirstAsk(Classification? classification, Turn turn) =>
         classification?.Call?.Answer is { } a && CaseFields.From(a.CaseField) is { } field
-            ? new CaseAsk(field, AiInput.Build(turn), a.HearingBack, a.HearingOrder)
+            ? new CaseAsk(field, AiInput.Build(turn), a.HearingPicks)
             : null;
 
     /// <summary>v1.90: a greeting opens a reply; it answers nothing he asked («السلام عليكم، لازم شهود؟»).</summary>
@@ -722,6 +722,12 @@ public sealed class HazemResponder(
                         plan.Say(greet); // first, so it opens Hazem's answer
                     }
 
+                    if (classification?.Call?.Answer is { CaseField: { } readField } aiRead)
+                    {
+                        // v1.122 (the owner, 2026-12-17): what the AI read of his question about his case, so a wrong answer can be traced
+                        caseNotes.Add($"ai read {readField}" + (aiRead.HearingPicks is { Count: > 0 } p ? $" [{string.Join(", ", p)}]" : ""));
+                    }
+
                     if (agesWithMore && classification is null or { IsFallback: true })
                     {
                         flow.RespondToUrf(null); // v1.90: the AI could not read them: the ages the code found, as before
@@ -729,7 +735,7 @@ public sealed class HazemResponder(
                     else if (caseOn && classification is { Intent: Intent.ExistingMatter, IsFallback: false }
                              && classification.Call?.Answer is { } heard
                              && CaseFields.From(heard.CaseField) is (CaseField.OneHearing or CaseField.AllHearings) and var which
-                             && await caseStatus!.HearingAsync(turn.WaId, which, AiInput.Build(turn), heard.HearingBack, heard.HearingOrder, texts,
+                             && await caseStatus!.HearingAsync(turn.WaId, which, AiInput.Build(turn), heard.HearingPicks, texts,
                                  now, ct) is { } hearing)
                     {
                         // v1.122 (the owner: «حصل ايه في جلسة 12/12؟»): the hearing he names, or them all, from his cases just told.
