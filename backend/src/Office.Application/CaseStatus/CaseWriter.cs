@@ -30,7 +30,8 @@ public static partial class CaseFacts
 
     public sealed record Facts(string Text, IReadOnlyDictionary<string, string> Values);
 
-    // the decision's kind in plain words, for the AI only (the decision's text says the rest)
+    // the decision's kind in plain words, for the AI only (the decision's text says the rest). Never a judgment: its text can say
+    // who won («برفض الدعوى»), which Hazem never says; a judgment is always the approved texts (Watheq, 2026-12-16)
     private static string? Kind(string? decision) => decision switch
     {
         "adjourned" => "تأجيل",
@@ -38,7 +39,6 @@ public static partial class CaseFacts
         "referred_to_expert" => "إحالة القضية لخبير",
         "reopened_for_pleading" => "إعادة القضية للمرافعة",
         "transferred" => "إحالة القضية لمحكمة تانية",
-        "judgment" => "صدور حكم",
         "struck_off" => "شطب القضية",
         "stayed" => "وقف القضية",
         "other" => "قرار تاني (نص القرار بيقوله)",
