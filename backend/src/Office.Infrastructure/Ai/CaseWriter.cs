@@ -18,7 +18,7 @@ namespace Office.Infrastructure.Ai;
 /// </summary>
 public sealed class AnthropicCaseWriter(IOptions<HazemOptions> options, TimeProvider clock) : ICaseWriter
 {
-    public const string PromptVersion = "write-case-v1";
+    public const string PromptVersion = "write-case-v2";
 
     public static readonly TimeSpan Budget = TimeSpan.FromSeconds(12);
 

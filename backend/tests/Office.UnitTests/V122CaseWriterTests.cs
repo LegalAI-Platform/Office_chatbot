@@ -48,7 +48,6 @@ public sealed class CaseFactsTests
         Assert.Null(CaseFacts.Build(new WatheqCase("c3", "WTQ-2026-0004", null, null, null, null, null)));
         Assert.Null(CaseFacts.Build(Adjourned with { AwaitingDecision = new AwaitingDecision("2026-12-09") }));
         Assert.Null(CaseFacts.Build(Adjourned with { LastHearing = Adjourned.LastHearing! with { Decision = "something_new" } }));
-        Assert.Null(CaseFacts.Build(Adjourned with { LastHearing = Adjourned.LastHearing! with { Decision = "judgment", DecisionText = "برفض الدعوى" } }));
     }
 
     private const string Good = "{القضية} – {المحكمة}\nفي جلسة يوم {الجلسة} المحكمة أجلت القضية علشان الخصم يتبلّغ.\n" +
@@ -158,5 +157,45 @@ public sealed partial class BookingFlowTests
             Sent.Add(facts);
             return Task.FromResult(new CaseWriteOutcome(Message, Message is null ? "no_key" : null));
         }
+    }
+}
+
+/// <summary>
+/// DECISIONS v1.122. The owner (2026-12-16): «انا حاسس يقول نص الحكم عادي», then «موافق». A judgment says what the office wrote for
+/// the client in «نص القرار» after «صدر الحكم»; left empty (the lawyer tells him first), «صدر الحكم» alone. «اكتب أكلم المحامي» after
+/// every judgment. Who won never leaves Watheq.
+/// </summary>
+public sealed class JudgmentTextTests
+{
+    private const string Lawyer = "لو حابب تعرف الخطوة الجاية وإيه الحلول المتاحة، اكتب «أكلم المحامي» وهنوصّلك بيه.";
+
+    private static WatheqCase Judged(string? text, bool suggest = false) => new("c1", "WTQ-2026-0001", "رقم 1520 لسنة 2026",
+        "محكمة القاهرة الجديدة الابتدائية", new LastHearing("2026-12-09", "judgment", text, suggest), null, null);
+
+    private static IReadOnlyDictionary<string, ApprovedText> Texts() =>
+        V121Texts.All.ToDictionary(kv => kv.Key, kv => new ApprovedText(kv.Key, 1, kv.Value, 600, true));
+
+    [Fact]
+    public void A_judgment_with_the_office_s_text_says_it_and_the_lawyer_line() =>
+        Assert.Equal("قضية رقم 1520 لسنة 2026 – محكمة القاهرة الجديدة الابتدائية\nجلسة يوم الأربع 9/12/2026:\nصدر الحكم في القضية.\n" +
+                     "المحكمة حكمت بإلزام المدعى عليه بدفع 50000 جنيه.\n" + Lawyer,
+            CaseReply.Render(Judged("المحكمة حكمت بإلزام المدعى عليه بدفع 50000 جنيه."), Texts(), null));
+
+    [Fact]
+    public void A_judgment_left_empty_says_only_that_it_was_given_and_the_lawyer_line() =>
+        Assert.Equal("قضية رقم 1520 لسنة 2026 – محكمة القاهرة الجديدة الابتدائية\nجلسة يوم الأربع 9/12/2026:\nصدر الحكم في القضية.\n" + Lawyer,
+            CaseReply.Render(Judged(null), Texts(), null));
+
+    [Fact]
+    public void Asked_alone_the_last_decision_of_a_judgment_is_the_same() =>
+        Assert.Equal("قضية رقم 1520 لسنة 2026 – محكمة القاهرة الجديدة الابتدائية\nجلسة يوم الأربع 9/12/2026:\nصدر الحكم في القضية.\nبرفض الدعوى.\n" + Lawyer,
+            CaseReply.Render(Judged("برفض الدعوى."), Texts(), null, CaseField.LastDecision));
+
+    [Fact]
+    public void The_writer_takes_a_judgment_only_with_the_office_s_text()
+    {
+        Assert.Null(CaseFacts.Build(Judged(null)));
+        Assert.Contains("نوع القرار: صدور حكم", CaseFacts.Build(Judged("برفض الدعوى"))!.Text);
+        Assert.Contains("نص القرار: برفض الدعوى", CaseFacts.Build(Judged("برفض الدعوى"))!.Text);
     }
 }
