@@ -173,3 +173,54 @@ public sealed partial class BookingFlowTests
         Assert.DoesNotContain(CaseTexts.Reply, Keys(await Say("حصل ايه في جلسة 12/12؟")));
     }
 }
+
+/// <summary>
+/// DECISIONS v1.122. The owner's test (2026-12-17): «قضيتي بتاعت يوم 16/11 حصل فيها ايه» got the question for his digits, then his
+/// case in general. «Yes, fix it»: what he asked first is answered once he is proved; if it cannot be, his case in general.
+/// </summary>
+public sealed partial class BookingFlowTests
+{
+    private async Task<string> AskedFirstThenProved(string words)
+    {
+        await Say("السلام عليكم");
+        Assert.Equal([CaseTexts.AskLast4], Keys(await Say(words)));
+        var d = await Say("1234");
+        Assert.Equal([CaseTexts.Reply], Keys(d));
+        return Assert.Single(d.Actions).Text!;
+    }
+
+    [Fact]
+    public async Task V122_a_hearing_asked_first_is_the_answer_once_he_is_proved()
+    {
+        HearingsOn();
+        AsksHearing("قضيتي بتاعت يوم 12/12 حصل فيها ايه", "one_hearing");
+        Assert.Equal("قضية رقم 1520 لسنة 2026 – محكمة القاهرة الجديدة الابتدائية\nجلسة يوم السبت 12/12/2026: رجعت للمرافعة\n" +
+                     "رجعت للمرافعة بعد تقرير الخبير", await AskedFirstThenProved("قضيتي بتاعت يوم 12/12 حصل فيها ايه"));
+        AsksHearing("واللي قبلها؟", "one_hearing", back: 1); // he goes on from it
+        Assert.Contains("جلسة يوم الجمعة 20/11/2026", Assert.Single((await Say("واللي قبلها؟")).Actions).Text);
+    }
+
+    [Fact]
+    public async Task V122_an_item_asked_first_is_the_answer_once_he_is_proved()
+    {
+        HearingsOn();
+        AsksHearing("الجلسة الجاية امتى", "next_hearing");
+        Assert.Equal("قضية رقم 1520 لسنة 2026 – محكمة القاهرة الجديدة الابتدائية\nالجلسة الجاية يوم الأحد 10/1/2027 الساعة 9 الصبح.",
+            await AskedFirstThenProved("الجلسة الجاية امتى"));
+    }
+
+    [Fact]
+    public async Task V122_a_hearing_asked_first_and_not_found_his_case_in_general()
+    {
+        HearingsOn();
+        AsksHearing("حصل ايه في جلسة 5/12", "one_hearing");
+        Assert.Contains("جلسة يوم الأربع 16/12/2026:", await AskedFirstThenProved("حصل ايه في جلسة 5/12"));
+    }
+
+    [Fact]
+    public async Task V122_asked_in_general_his_case_in_general_as_before()
+    {
+        HearingsOn();
+        Assert.Contains("جلسة يوم الأربع 16/12/2026:", await AskedFirstThenProved("قضيتي وصلت لإيه"));
+    }
+}

@@ -98,6 +98,15 @@ public sealed class HazemResponder(
 
     private static bool IsOffer(string key) => OfferKeys.Contains(key);
 
+    /// <summary>
+    /// v1.122 (the owner: «Yes, fix it», 2026-12-17): what he asks about his case before he is proved («قضيتي بتاعت يوم 16/11 حصل
+    /// فيها ايه»), kept with the question for his digits and answered after it. Null: he asked in general.
+    /// </summary>
+    private static CaseAsk? FirstAsk(Classification? classification, Turn turn) =>
+        classification?.Call?.Answer is { } a && CaseFields.From(a.CaseField) is { } field
+            ? new CaseAsk(field, AiInput.Build(turn), a.HearingBack, a.HearingOrder)
+            : null;
+
     /// <summary>v1.90: a greeting opens a reply; it answers nothing he asked («السلام عليكم، لازم شهود؟»).</summary>
     private static bool IsGreeting(string key) => key.StartsWith("greet_", StringComparison.Ordinal);
 
@@ -738,7 +747,7 @@ public sealed class HazemResponder(
                     }
                     else if (caseOn && classification is { Intent: Intent.ExistingMatter, IsFallback: false }
                              && !await caseStatus!.ToldLatelyAsync(turn.WaId, now, ct) // v1.122: told once, then the usual way
-                             && await caseStatus!.StartAsync(turn.WaId, texts, settings, now, ct) is { Unavailable: false } asked)
+                             && await caseStatus!.StartAsync(turn.WaId, texts, settings, now, ct, FirstAsk(classification, turn)) is { Unavailable: false } asked)
                     {
                         // v1.121 (B-04.1): «قضيتي وصلت لإيه»: his cases from Watheq once he proves who he is; Watheq not answering
                         // → B-04 as before (the office)
