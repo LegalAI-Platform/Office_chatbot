@@ -444,6 +444,11 @@ public static partial class CaseReply
             case CaseField.LastDecision when c.LastHearing is { } last && Date(last.Date) is { } held:
                 lines.Add(T(CaseTexts.Session, ("date", held)));
                 lines.Add(Decision(last, nextDate, nextTime, otherLine, T) ?? T(CaseTexts.OtherFallback));
+                if (last.Decision == "judgment") // its next step is the lawyer's, whoever won
+                {
+                    lines.Add(T(CaseTexts.SuggestLawyer));
+                }
+
                 break;
         }
 
@@ -469,6 +474,12 @@ public static partial class CaseReply
 
         return TextRenderer.Render(t, fill.ToDictionary(f => f.Slot, f => Clean(f.Value!), StringComparer.Ordinal)).Text;
     }
+
+    /// <summary>
+    /// «اكتب أكلم المحامي» after the decision: when Watheq asks for it, and after every judgment (v1.122: its next step is the
+    /// lawyer's to tell, whoever won).
+    /// </summary>
+    public static bool Lawyer(LastHearing last) => last.SuggestLawyer || last.Decision == "judgment";
 
     /// <summary>The case's block; <paramref name="otherLine"/>: the AI's plain line for a decision «أخرى» (null: the fallback).</summary>
     public static string Render(WatheqCase c, IReadOnlyDictionary<string, ApprovedText> texts, string? otherLine)
@@ -504,7 +515,7 @@ public static partial class CaseReply
                 lines.Add(T(CaseTexts.Requirements, ("requirements", next.Requirements)));
             }
 
-            if (last.SuggestLawyer)
+            if (Lawyer(last))
             {
                 lines.Add(T(CaseTexts.SuggestLawyer));
             }
@@ -534,7 +545,11 @@ public static partial class CaseReply
         "referred_to_expert" when nextDate is not null => t(CaseTexts.Expert, [("next_date", nextDate)]),
         "reopened_for_pleading" when nextDate is not null => t(CaseTexts.Reopened, [("next_date", nextDate)]),
         "transferred" => t(CaseTexts.Transferred, []),
-        "judgment" => t(CaseTexts.Judgment, []),
+        // v1.122 (the owner: «يقول نص الحكم عادي», «موافق»): what the office wrote for him follows «صدر الحكم»; empty (the lawyer
+        // tells him first): «صدر الحكم» alone. Who won (judgment_outcome) never leaves Watheq.
+        "judgment" => string.IsNullOrWhiteSpace(last.DecisionText)
+            ? t(CaseTexts.Judgment, [])
+            : t(CaseTexts.Judgment, []) + "\n" + Clean(last.DecisionText),
         "struck_off" => t(CaseTexts.StruckOff, []),
         "stayed" => t(CaseTexts.Stayed, []),
         "other" when otherLine is not null => otherLine,
@@ -879,7 +894,7 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
                 if (CaseFacts.Restore(wrote.Text, facts) is { } written)
                 {
                     // «لو حابب تعرف الخطوة الجاية… اكتب أكلم المحامي»: the office's own line, never the AI's
-                    var lawyer = c.LastHearing?.SuggestLawyer == true && texts.TryGetValue(CaseTexts.SuggestLawyer, out var sl) && sl.Active
+                    var lawyer = c.LastHearing is { } lh && CaseReply.Lawyer(lh) && texts.TryGetValue(CaseTexts.SuggestLawyer, out var sl) && sl.Active
                         ? "\n" + sl.Text : "";
                     blocks.Add(written + lawyer);
                     note += "; written";

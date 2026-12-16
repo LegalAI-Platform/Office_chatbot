@@ -30,8 +30,9 @@ public static partial class CaseFacts
 
     public sealed record Facts(string Text, IReadOnlyDictionary<string, string> Values);
 
-    // the decision's kind in plain words, for the AI only (the decision's text says the rest). Never a judgment: its text can say
-    // who won («برفض الدعوى»), which Hazem never says; a judgment is always the approved texts (Watheq, 2026-12-16)
+    // the decision's kind in plain words, for the AI only (the decision's text says the rest). A judgment only with the text the
+    // office wrote for him (v1.122, the owner: «يقول نص الحكم عادي»): without it, «صدر الحكم» in the approved texts, the lawyer
+    // telling him first; who won (judgment_outcome) never leaves Watheq.
     private static string? Kind(string? decision) => decision switch
     {
         "adjourned" => "تأجيل",
@@ -41,6 +42,7 @@ public static partial class CaseFacts
         "transferred" => "إحالة القضية لمحكمة تانية",
         "struck_off" => "شطب القضية",
         "stayed" => "وقف القضية",
+        "judgment" => "صدور حكم (نص القرار بيقول الحكم)",
         "other" => "قرار تاني (نص القرار بيقوله)",
         _ => null,
     };
@@ -54,7 +56,7 @@ public static partial class CaseFacts
     public static Facts? Build(WatheqCase c)
     {
         if (c.AwaitingDecision is not null || c.LastHearing is not { } last || CaseReply.Date(last.Date) is not { } held
-            || Kind(last.Decision) is not { } kind)
+            || Kind(last.Decision) is not { } kind || (last.Decision == "judgment" && string.IsNullOrWhiteSpace(last.DecisionText)))
         {
             return null;
         }
