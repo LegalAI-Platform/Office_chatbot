@@ -73,6 +73,7 @@ contains `CHANGE_ME`, or has the wrong format.
 | `hazem.open_to_all` | `false`. `true` = Hazem answers **every** number — the owner's decision only (CLAUDE.md); healthcheck WARN |
 | `hazem.case_status` | `false` (DECISIONS v1.121, B-04.1). `true` = «قضيتي وصلت لإيه» is answered from Watheq for **every** client (needs `WATHEQ_BASE_URL`, `WATHEQ_API_KEY` and all 33 `case_status_*` texts on): the owner's decision only |
 | `hazem.case_status_testers` | empty (v1.122). Comma-separated `wa_id` list (as WhatsApp sends it, `2010…`), BSUID or `@username` that gets the case question while `hazem.case_status` is `false`: a test on the live server. Everyone else: B-04 as before |
+| `hazem.case_status_writer` | `false` (v1.122). `true`: each case of the full case answer is written by the AI (Anthropic, the writer's model) from Watheq's facts, the decision's text included. Every value goes to the AI as a placeholder, and the code checks the message (every placeholder used, no other one, no digit of its own, at most 8 lines and 500 characters) before it puts the values back. Anything wrong, or the AI down: the approved texts. An item asked alone is always its approved lines. Applies to whoever gets the case question (testers included). `false`: exactly as before |
 | `ai.min_confidence` | `0.6`: below it a turn is treated as unclear |
 | `ai.stub_enabled`, `ai.stub_base_url` | `false` / empty. Only inside `hazem-e2e`, and honoured only when `ENVIRONMENT=test` |
 | `echo.enabled`, `echo.recipients` | the TASK 02/03 test echo (`false` / empty) |
