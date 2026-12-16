@@ -174,6 +174,7 @@ public static class DependencyInjection
             .RemoveAllLoggers();
         services.AddScoped<Application.CaseStatus.ICaseSessionStore, CaseStatus.CaseSessionStore>();
         services.AddSingleton<Application.CaseStatus.IDecisionSimplifier, AnthropicDecisionSimplifier>();
+        services.AddSingleton<Application.CaseStatus.ICaseWriter, AnthropicCaseWriter>(); // v1.122: hazem.case_status_writer
         services.AddScoped<Application.CaseStatus.CaseStatusDesk>();
 
         // v1.31 (B-01.7, B-26): the returning client's new request and the service rating.

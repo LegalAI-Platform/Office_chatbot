@@ -29,6 +29,9 @@ public static class AiUsageKind
 
     /// <summary>v1.121 (B-04.1): a court decision of kind «أخرى» said in plain words for the client (no number or date sent).</summary>
     public const string Simplify = "simplify";
+
+    /// <summary>v1.122 (B-04.1): one case of the answer written by the AI from its facts (every value a placeholder).</summary>
+    public const string CaseWrite = "case_write";
 }
 
 /// <summary>

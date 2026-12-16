@@ -581,7 +581,8 @@ public static partial class CaseReply
 /// DECISIONS v1.121 (B-04.1): the case question, from «قضيتي وصلت لإيه» (or «📁 أنا موكل حالي») to the answer. Runs only with
 /// hazem.case_status on and every one of its texts approved (<see cref="On"/>); Watheq not answering → the B-04 way, the office.
 /// </summary>
-public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessions, IDecisionSimplifier? simplifier = null)
+public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessions, IDecisionSimplifier? simplifier = null,
+    ICaseWriter? writer = null)
 {
     public const string SwitchKey = "hazem.case_status";
     public const string PickPrefix = "cs:";
@@ -598,6 +599,13 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
     /// sends it («2010…»), a BSUID, or «@username». Empty: nobody (as v1.121).
     /// </summary>
     public const string TestersKey = "hazem.case_status_testers";
+
+    /// <summary>
+    /// v1.122 (the owner: «يبقى في زرار وهو مفتوح… بيروح للاي اي، وهو مقفول يبقى احنا شغالين زي ما احنا شغالين دلوقتي»): on, each
+    /// case of the full answer is written by the AI from its facts (<see cref="CaseFacts"/>, checked by the code; anything wrong:
+    /// the approved texts); off (the default), exactly as before. An item asked alone is always its approved lines.
+    /// </summary>
+    public const string WriterKey = "hazem.case_status_writer";
 
     public static bool On(HazemSettings settings, IReadOnlyDictionary<string, ApprovedText> texts) =>
         settings.Flag(SwitchKey) && TextsOn(texts);
@@ -859,6 +867,28 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
         var blocks = new List<string>();
         foreach (var c in cases)
         {
+            // v1.122: the writer's switch on: the case in the AI's words, checked; anything wrong: the approved texts below
+            if (only is null && writer is not null && settings.Flag(WriterKey) && CaseFacts.Build(c) is { } facts)
+            {
+                var wrote = await writer.WriteAsync(facts.Text, settings, ct);
+                if (wrote.Usage is { } wu)
+                {
+                    usage.Add(wu);
+                }
+
+                if (CaseFacts.Restore(wrote.Text, facts) is { } written)
+                {
+                    // «لو حابب تعرف الخطوة الجاية… اكتب أكلم المحامي»: the office's own line, never the AI's
+                    var lawyer = c.LastHearing?.SuggestLawyer == true && texts.TryGetValue(CaseTexts.SuggestLawyer, out var sl) && sl.Active
+                        ? "\n" + sl.Text : "";
+                    blocks.Add(written + lawyer);
+                    note += "; written";
+                    continue;
+                }
+
+                note += $"; writer fallback ({wrote.Failure ?? "guard"})";
+            }
+
             string? other = null;
             if (c.LastHearing is { Decision: "other", DecisionText: { Length: > 0 } said } && simplifier is not null && c.AwaitingDecision is null
                 && only is null or CaseField.LastDecision)
