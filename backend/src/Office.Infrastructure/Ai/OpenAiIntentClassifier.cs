@@ -26,7 +26,7 @@ public sealed class OpenAiIntentClassifier(HttpClient http, IOptions<HazemOption
     public const string PromptVersionV2 = "classify-v27";
 
     /// <summary>TASK 20 (v1.84): the prompt while hazem.urf_case_said is on too (the Urfi case as one list).</summary>
-    public const string PromptVersionCaseSaid = "classify-v36"; // v1.122: v34 and case_field (v35), a question about an item's meaning is null (v36)
+    public const string PromptVersionCaseSaid = "classify-v37"; // v1.122: v34 and case_field (v35), an item's meaning is null (v36), the hearings (v37)
     public const string StubEnabledKey = "ai.stub_enabled";
     public const string StubBaseUrlKey = "ai.stub_base_url";
 
@@ -203,7 +203,9 @@ public sealed class OpenAiIntentClassifier(HttpClient http, IOptions<HazemOption
                 // v1.90: whether he asks something in this message
                 o["asks"] is JsonValue q && q.GetValueKind() is JsonValueKind.True or JsonValueKind.False ? q.GetValue<bool>() : null,
                 // v1.122 (B-04.1): the one item of his own case he asks about (court, next_hearing…), else null
-                StringOrNull(o["case_field"])), null);
+                StringOrNull(o["case_field"]),
+                // v1.122: which hearing he names without its date: how many before the one he was told last, or which from the first
+                IntOrNull(o["hearing_back"]), IntOrNull(o["hearing_order"])), null);
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
         {
@@ -278,7 +280,7 @@ public sealed class OpenAiIntentClassifier(HttpClient http, IOptions<HazemOption
             ["additionalProperties"] = false,
             ["required"] = new JsonArray("analysis", "subject", "scope", "intent", "service", "consultation_mode", "full_name", "confidence",
                 "matter_type", "matter_subtype", "sender_role", "info_topic", "courtesy", "name_gender", "picked", "asked_time", "time_exact",
-                "stance", "also_asked", "file_is", "meanings", "call_app", "case_said", "asks", "case_field"),
+                "stance", "also_asked", "file_is", "meanings", "call_app", "case_said", "asks", "case_field", "hearing_back", "hearing_order"),
             // v1.24: subject and scope come first, so the model names what the turn is about before it picks an
             // intent. The subject is a few words for that only: it is never read, kept or logged.
             ["properties"] = new JsonObject
@@ -346,8 +348,13 @@ public sealed class OpenAiIntentClassifier(HttpClient http, IOptions<HazemOption
                 ["case_field"] = new JsonObject
                 {
                     ["type"] = new JsonArray("string", "null"),
-                    ["enum"] = new JsonArray("court", "case_number", "next_hearing", "requirements", "last_decision", null),
+                    ["enum"] = new JsonArray("court", "case_number", "next_hearing", "requirements", "last_decision", "one_hearing",
+                        "all_hearings", null),
                 },
+                // v1.122: the hearing he names without its date: how many before the one he was told last («اللي قبلها» = 1), or which
+                // from the first («أول جلسة» = 1); null otherwise
+                ["hearing_back"] = new JsonObject { ["type"] = new JsonArray("integer", "null") },
+                ["hearing_order"] = new JsonObject { ["type"] = new JsonArray("integer", "null") },
             },
         };
         return caseSaid ? schema : AsV181(schema);
@@ -358,7 +365,7 @@ public sealed class OpenAiIntentClassifier(HttpClient http, IOptions<HazemOption
     /// and no case_said.
     /// </summary>
     /// <summary>The fields only the schema with hazem.urf_case_said on has (v1.84 case_said, v1.90 asks).</summary>
-    private static string[] CaseSaidOnly => ["case_said", "asks", "case_field"]; // v1.122: case_field // a property: Schema is built before the static fields below it
+    private static string[] CaseSaidOnly => ["case_said", "asks", "case_field", "hearing_back", "hearing_order"]; // v1.122: case_field // a property: Schema is built before the static fields below it
 
     private static JsonObject AsV181(JsonObject schema)
     {

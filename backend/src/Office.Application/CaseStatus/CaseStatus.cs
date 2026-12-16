@@ -23,7 +23,10 @@ public sealed record WatheqCase(
     [property: JsonPropertyName("court")] string? Court,
     [property: JsonPropertyName("last_hearing")] LastHearing? LastHearing,
     [property: JsonPropertyName("awaiting_decision")] AwaitingDecision? AwaitingDecision,
-    [property: JsonPropertyName("next_hearing")] NextHearing? NextHearing);
+    [property: JsonPropertyName("next_hearing")] NextHearing? NextHearing,
+    // v1.122 (the owner: «حصل ايه في جلسة 12/12؟»): every held hearing, oldest first (Watheq sends the last 30), and how many in all
+    [property: JsonPropertyName("hearings")] IReadOnlyList<HeldHearing>? Hearings = null,
+    [property: JsonPropertyName("hearings_total")] int? HearingsTotal = null);
 
 public sealed record LastHearing(
     [property: JsonPropertyName("date")] string? Date,
@@ -99,6 +102,12 @@ public enum CaseField
     NextHearing,
     Requirements,
     LastDecision,
+
+    /// <summary>v1.122: one hearing of his case he names (by its date, «اللي قبلها», «أول جلسة»).</summary>
+    OneHearing,
+
+    /// <summary>v1.122: every hearing of his case («عايز اعرف كل الجلسات»).</summary>
+    AllHearings,
 }
 
 public static class CaseFields
@@ -111,6 +120,8 @@ public static class CaseFields
         "next_hearing" => CaseField.NextHearing,
         "requirements" => CaseField.Requirements,
         "last_decision" => CaseField.LastDecision,
+        "one_hearing" => CaseField.OneHearing,
+        "all_hearings" => CaseField.AllHearings,
         _ => null,
     };
 
@@ -120,6 +131,8 @@ public static class CaseFields
         CaseField.CaseNumber => "case_number",
         CaseField.NextHearing => "next_hearing",
         CaseField.LastDecision => "last_decision",
+        CaseField.OneHearing => "one_hearing",
+        CaseField.AllHearings => "all_hearings",
         _ => field.ToString().ToLowerInvariant(),
     };
 
@@ -137,7 +150,8 @@ public static class CaseFields
 /// way (the office), never the same answer twice.
 /// </summary>
 public sealed record CaseSession(string WaId, CaseStep Step, bool Linked, string? Token, DateTimeOffset? TokenUntil,
-    IReadOnlyList<WatheqCase>? Cases, int Asked, DateTimeOffset UpdatedAt, IReadOnlyList<CaseField>? ItemsTold = null)
+    IReadOnlyList<WatheqCase>? Cases, int Asked, DateTimeOffset UpdatedAt, IReadOnlyList<CaseField>? ItemsTold = null,
+    string? HearingTold = null)
 {
     public static CaseSession New(string waId, DateTimeOffset now) => new(waId, CaseStep.None, false, null, null, null, 0, now);
 }
@@ -456,7 +470,7 @@ public static partial class CaseReply
     }
 
     /// <summary>«قضية رقم 1520 لسنة 2026 – محكمة …» (or the file's number, with or without the court).</summary>
-    private static string? Title(WatheqCase c, IReadOnlyDictionary<string, ApprovedText> texts)
+    internal static string? Title(WatheqCase c, IReadOnlyDictionary<string, ApprovedText> texts)
     {
         string? T(string key, params (string Slot, string? Value)[] fill) => Line(texts, key, fill);
         var court = string.IsNullOrWhiteSpace(c.Court) ? null : c.Court;
@@ -465,7 +479,7 @@ public static partial class CaseReply
             : court is null ? T(CaseTexts.FileTitleNoCourt, ("file_number", c.FileNumber)) : T(CaseTexts.FileTitle, ("file_number", c.FileNumber), ("court", court));
     }
 
-    private static string? Line(IReadOnlyDictionary<string, ApprovedText> texts, string key, (string Slot, string? Value)[] fill)
+    internal static string? Line(IReadOnlyDictionary<string, ApprovedText> texts, string key, (string Slot, string? Value)[] fill)
     {
         if (fill.Any(f => string.IsNullOrWhiteSpace(f.Value)) || !texts.TryGetValue(key, out var t) || !t.Active)
         {
@@ -718,7 +732,7 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
                     : CaseInput.Picked(words, cases);
                 if (index >= 1 && index <= cases.Count)
                 {
-                    await sessions.SaveAsync(s with { Step = CaseStep.Told, Cases = [cases[index - 1]], Asked = 0, UpdatedAt = now, ItemsTold = null }, ct);
+                    await sessions.SaveAsync(s with { Step = CaseStep.Told, Cases = [cases[index - 1]], Asked = 0, UpdatedAt = now, ItemsTold = null, HearingTold = null }, ct);
                     return await TellAsync([cases[index - 1]], texts, settings, ct, "case picked");
                 }
 
@@ -769,6 +783,52 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
 
         await sessions.SaveAsync(s with { UpdatedAt = now, ItemsTold = [.. s.ItemsTold ?? [], field] }, ct);
         return await TellAsync(answering, texts, settings, ct, $"case status: {CaseFields.Code(field)} told", field);
+    }
+
+    /// <summary>
+    /// v1.122 (the owner: «حصل ايه في جلسة 12/12؟», «اعمل الصح»): his cases just told, he names one hearing (<see
+    /// cref="CaseField.OneHearing"/>) or asks for them all (<see cref="CaseField.AllHearings"/>). Null, so the office answers, when
+    /// the texts are not approved, Watheq sent no hearings, the hearing he names is not one (or more than one) of them, or he
+    /// asks again what he was just told.
+    /// </summary>
+    public async Task<Outcome?> HearingAsync(string waId, CaseField field, string? words, int? back, int? order,
+        IReadOnlyDictionary<string, ApprovedText> texts, DateTimeOffset now, CancellationToken ct)
+    {
+        if (!HearingTexts.On(texts) || !texts.ContainsKey(CaseTexts.Reply)
+            || await sessions.LoadAsync(waId, ct) is not { Step: CaseStep.Told, Cases: { Count: > 0 } told } s || now - s.UpdatedAt >= SessionLife)
+        {
+            return null;
+        }
+
+        if (field == CaseField.AllHearings)
+        {
+            var blocks = told.Select(c => CaseHearings.RenderList(c, texts)).OfType<string>().ToList();
+            if (blocks.Count == 0 || s.ItemsTold?.Contains(field) == true)
+            {
+                return null;
+            }
+
+            var end = told.Any(CaseHearings.HasJudgment) ? $"\n{texts[CaseTexts.SuggestLawyer].Text}" : "";
+            await sessions.SaveAsync(s with { UpdatedAt = now, ItemsTold = [.. s.ItemsTold ?? [], field] }, ct);
+            return new Outcome([new ReplyStep(CaseTexts.Reply, Fill: new Dictionary<string, string>
+            {
+                ["cases"] = string.Join("\n\n", blocks) + "\n" + texts[HearingTexts.ListFooter].Text + end,
+            })], "case status: all hearings told");
+        }
+
+        if (field != CaseField.OneHearing || CaseHearings.Find(told, words, back, order, s.HearingTold) is not { } found
+            || found.Hearing.Date == s.HearingTold)
+        {
+            return null;
+        }
+
+        // the last held hearing is the case's last decision: its own lines (with the next hearing), as when he asks for it alone
+        var said = found.IsLast && found.Case.AwaitingDecision is null && found.Case.LastHearing?.Date == found.Hearing.Date
+            ? CaseReply.Render(found.Case, texts, null, CaseField.LastDecision)
+            : CaseHearings.RenderOne(found, texts);
+        await sessions.SaveAsync(s with { UpdatedAt = now, HearingTold = found.Hearing.Date }, ct);
+        return new Outcome([new ReplyStep(CaseTexts.Reply, Fill: new Dictionary<string, string> { ["cases"] = said })],
+            "case status: one hearing told");
     }
 
     /// <summary>«قضيتي وصلت لإيه» or «📁 أنا موكل حالي»: his cases at once while his last check holds (5 minutes), else the question.</summary>
@@ -829,7 +889,7 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
                 };
                 if (found.List.Count == 0)
                 {
-                    await sessions.SaveAsync(held with { Step = CaseStep.Told, ItemsTold = null }, ct);
+                    await sessions.SaveAsync(held with { Step = CaseStep.Told, ItemsTold = null, HearingTold = null }, ct);
                     return new Outcome([new ReplyStep(CaseTexts.NoCases)], "case status: no cases");
                 }
 
@@ -840,7 +900,7 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
                     return new Outcome([Pick(shown)], $"case status: {found.List.Count} cases, asked which");
                 }
 
-                await sessions.SaveAsync(held with { Step = CaseStep.Told, Cases = found.List, ItemsTold = null }, ct);
+                await sessions.SaveAsync(held with { Step = CaseStep.Told, Cases = found.List, ItemsTold = null, HearingTold = null }, ct);
                 return await TellAsync(found.List, texts, settings, ct, $"case status: {found.List.Count} case(s) told");
 
             case WatheqAnswer.NoMatch { AttemptsLeft: > 0 } wrong:

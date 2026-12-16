@@ -718,6 +718,17 @@ public sealed class HazemResponder(
                         flow.RespondToUrf(null); // v1.90: the AI could not read them: the ages the code found, as before
                     }
                     else if (caseOn && classification is { Intent: Intent.ExistingMatter, IsFallback: false }
+                             && classification.Call?.Answer is { } heard
+                             && CaseFields.From(heard.CaseField) is (CaseField.OneHearing or CaseField.AllHearings) and var which
+                             && await caseStatus!.HearingAsync(turn.WaId, which, AiInput.Build(turn), heard.HearingBack, heard.HearingOrder, texts,
+                                 now, ct) is { } hearing)
+                    {
+                        // v1.122 (the owner: «حصل ايه في جلسة 12/12؟»): the hearing he names, or them all, from his cases just told.
+                        // Not found (or found twice), no hearings from Watheq, or asked again: on as before (his case first, else the office)
+                        plan.Steps.AddRange(hearing.Steps);
+                        caseNotes.Add(hearing.Note);
+                    }
+                    else if (caseOn && classification is { Intent: Intent.ExistingMatter, IsFallback: false }
                              && CaseFields.From(classification.Call?.Answer?.CaseField) is { } field
                              && await caseStatus!.FieldAsync(turn.WaId, field, texts, settings, now, ct) is { } item)
                     {
