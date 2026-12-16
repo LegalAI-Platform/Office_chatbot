@@ -151,10 +151,16 @@ public static class CaseFields
 /// </summary>
 public sealed record CaseSession(string WaId, CaseStep Step, bool Linked, string? Token, DateTimeOffset? TokenUntil,
     IReadOnlyList<WatheqCase>? Cases, int Asked, DateTimeOffset UpdatedAt, IReadOnlyList<CaseField>? ItemsTold = null,
-    string? HearingTold = null)
+    string? HearingTold = null, CaseAsk? FirstAsk = null)
 {
     public static CaseSession New(string waId, DateTimeOffset now) => new(waId, CaseStep.None, false, null, null, null, 0, now);
 }
+
+/// <summary>
+/// v1.122 (the owner: «Yes, fix it» to his test, 2026-12-17: «قضيتي بتاعت يوم 16/11 حصل فيها ايه» asked for his digits, then
+/// told the case in general): what he asked when the question for his digits began, answered once he is proved, if it can be.
+/// </summary>
+public sealed record CaseAsk(CaseField Field, string? Words, int? Back, int? Order);
 
 public interface ICaseSessionStore
 {
@@ -732,7 +738,12 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
                     : CaseInput.Picked(words, cases);
                 if (index >= 1 && index <= cases.Count)
                 {
-                    await sessions.SaveAsync(s with { Step = CaseStep.Told, Cases = [cases[index - 1]], Asked = 0, UpdatedAt = now, ItemsTold = null, HearingTold = null }, ct);
+                    await sessions.SaveAsync(s with { Step = CaseStep.Told, Cases = [cases[index - 1]], Asked = 0, UpdatedAt = now, ItemsTold = null, HearingTold = null, FirstAsk = null }, ct);
+                    if (await FirstAskAsync(s, texts, settings, now, ct) is { } first)
+                    {
+                        return first;
+                    }
+
                     return await TellAsync([cases[index - 1]], texts, settings, ct, "case picked");
                 }
 
@@ -748,7 +759,7 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
     /// <summary>The question waiting is forgotten: his message goes on as any other.</summary>
     private async Task<Outcome?> LetGoAsync(CaseSession s, DateTimeOffset now, CancellationToken ct)
     {
-        await sessions.SaveAsync(s with { Step = CaseStep.None, Cases = null, Asked = 0, UpdatedAt = now }, ct);
+        await sessions.SaveAsync(s with { Step = CaseStep.None, Cases = null, Asked = 0, UpdatedAt = now, FirstAsk = null }, ct);
         return null;
     }
 
@@ -833,9 +844,9 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
 
     /// <summary>«قضيتي وصلت لإيه» or «📁 أنا موكل حالي»: his cases at once while his last check holds (5 minutes), else the question.</summary>
     public async Task<Outcome> StartAsync(string waId, IReadOnlyDictionary<string, ApprovedText> texts, HazemSettings settings,
-        DateTimeOffset now, CancellationToken ct)
+        DateTimeOffset now, CancellationToken ct, CaseAsk? ask = null)
     {
-        var s = await sessions.LoadAsync(waId, ct) ?? CaseSession.New(waId, now);
+        var s = (await sessions.LoadAsync(waId, ct) ?? CaseSession.New(waId, now)) with { FirstAsk = ask };
         var answering = false; // Watheq just answered with Hazem's key (his token had run out)
         if (s.Token is { } token && s.TokenUntil > now.AddSeconds(10))
         {
@@ -863,7 +874,7 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
     {
         if (s.Asked + 1 >= MaxAsks)
         {
-            await sessions.SaveAsync(s with { Step = CaseStep.None, Cases = null, Asked = 0, UpdatedAt = now }, ct);
+            await sessions.SaveAsync(s with { Step = CaseStep.None, Cases = null, Asked = 0, UpdatedAt = now, FirstAsk = null }, ct);
             // proved and still no case picked: the office has his message (B-04), never «مقدرتش أتأكد من البيانات»
             return s.Step == CaseStep.PickCase
                 ? new Outcome([], "case status: no case picked after asking again, the office has it", ToOffice: true)
@@ -874,10 +885,29 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
         return new Outcome([step ?? new ReplyStep(key)], $"case status: asked again ({s.Step})");
     }
 
+    /// <summary>
+    /// v1.122: his cases just saved as told, what he asked first (a hearing, an item: <see cref="CaseSession.FirstAsk"/>) is the
+    /// answer, as if asked now. Null when he asked in general, or it cannot be answered (a hearing not found, nothing that
+    /// answers the item): his cases are told in general, as before.
+    /// </summary>
+    private async Task<Outcome?> FirstAskAsync(CaseSession s, IReadOnlyDictionary<string, ApprovedText> texts, HazemSettings settings,
+        DateTimeOffset now, CancellationToken ct)
+    {
+        if (s.FirstAsk is not { } ask)
+        {
+            return null;
+        }
+
+        var said = ask.Field is CaseField.OneHearing or CaseField.AllHearings
+            ? await HearingAsync(s.WaId, ask.Field, ask.Words, ask.Back, ask.Order, texts, now, ct)
+            : await FieldAsync(s.WaId, ask.Field, texts, settings, now, ct);
+        return said is null ? null : said with { Note = $"{said.Note} (asked first)" };
+    }
+
     private async Task<Outcome> AnsweredAsync(CaseSession s, WatheqAnswer answer, IReadOnlyDictionary<string, ApprovedText> texts,
         HazemSettings settings, DateTimeOffset now, CancellationToken ct)
     {
-        var idle = s with { Step = CaseStep.None, Cases = null, Asked = 0, UpdatedAt = now };
+        var idle = s with { Step = CaseStep.None, Cases = null, Asked = 0, UpdatedAt = now, FirstAsk = null };
         switch (answer)
         {
             case WatheqAnswer.Cases found:
@@ -896,11 +926,16 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
                 if (found.List.Count >= 3)
                 {
                     var shown = found.List.Take(InteractivePayload.MaxRows).ToList();
-                    await sessions.SaveAsync(held with { Step = CaseStep.PickCase, Cases = shown }, ct);
+                    await sessions.SaveAsync(held with { Step = CaseStep.PickCase, Cases = shown, FirstAsk = s.FirstAsk }, ct);
                     return new Outcome([Pick(shown)], $"case status: {found.List.Count} cases, asked which");
                 }
 
                 await sessions.SaveAsync(held with { Step = CaseStep.Told, Cases = found.List, ItemsTold = null, HearingTold = null }, ct);
+                if (await FirstAskAsync(s, texts, settings, now, ct) is { } first)
+                {
+                    return first;
+                }
+
                 return await TellAsync(found.List, texts, settings, ct, $"case status: {found.List.Count} case(s) told");
 
             case WatheqAnswer.NoMatch { AttemptsLeft: > 0 } wrong:

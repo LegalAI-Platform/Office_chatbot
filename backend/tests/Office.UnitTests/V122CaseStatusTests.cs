@@ -280,13 +280,15 @@ public sealed partial class BookingFlowTests
     }
 
     [Fact]
-    public async Task V122_one_item_asked_first_is_his_whole_case_after_the_digits()
+    public async Task V122_one_item_asked_first_is_that_item_after_the_digits() // the owner, 2026-12-17: «Yes, fix it»
     {
         TestersOnly(Number, Found(Adjourned));
         Asks("الجلسة الجاية امتى", "next_hearing");
         await Say("السلام عليكم");
         Assert.Equal([CaseTexts.AskLast4], Keys(await Say("الجلسة الجاية امتى")));
-        Assert.StartsWith(Title + "\nجلسة يوم الأربع 9/12/2026:", Assert.Single((await Say("1234")).Actions).Text);
+        var said = Assert.Single((await Say("1234")).Actions).Text!;
+        Assert.StartsWith(Title + "\nالجلسة الجاية", said);
+        Assert.DoesNotContain("جلسة يوم الأربع 9/12/2026:", said);
     }
 
     [Fact]
