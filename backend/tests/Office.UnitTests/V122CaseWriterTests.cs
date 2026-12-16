@@ -48,6 +48,7 @@ public sealed class CaseFactsTests
         Assert.Null(CaseFacts.Build(new WatheqCase("c3", "WTQ-2026-0004", null, null, null, null, null)));
         Assert.Null(CaseFacts.Build(Adjourned with { AwaitingDecision = new AwaitingDecision("2026-12-09") }));
         Assert.Null(CaseFacts.Build(Adjourned with { LastHearing = Adjourned.LastHearing! with { Decision = "something_new" } }));
+        Assert.Null(CaseFacts.Build(Adjourned with { LastHearing = Adjourned.LastHearing! with { Decision = "judgment", DecisionText = "برفض الدعوى" } }));
     }
 
     private const string Good = "{القضية} – {المحكمة}\nفي جلسة يوم {الجلسة} المحكمة أجلت القضية علشان الخصم يتبلّغ.\n" +
