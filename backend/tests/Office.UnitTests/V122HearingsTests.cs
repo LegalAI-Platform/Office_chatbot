@@ -15,7 +15,7 @@ internal static class V122HearingTexts
         [HearingTexts.One] = "جلسة يوم {{date}}: {{decision}}",
         [HearingTexts.ListTitle] = "الجلسات اللي فاتت:",
         [HearingTexts.ListLine] = "• {{date}}: {{decision}}",
-        [HearingTexts.ListMore] = "(دي آخر {{count}} جلسة)",
+        [HearingTexts.ListMore] = "(دي آخر الجلسات بس، فيه أقدم منهم)",
         [HearingTexts.ListFooter] = "لو عايز تعرف تفاصيل جلسة منهم، اكتب تاريخها.",
         [HearingTexts.Adjourned] = "اتأجلت",
         [HearingTexts.Reserved] = "اتحجزت للحكم",
@@ -97,7 +97,7 @@ public sealed class CaseHearingsTests
     public void The_list_is_one_line_a_hearing_oldest_first_and_says_when_it_is_cut() =>
         Assert.Equal("قضية رقم 1520 لسنة 2026 – محكمة القاهرة الجديدة الابتدائية\nالجلسات اللي فاتت:\n" +
                      "• الخميس 1/10/2026: اتأجلت\n• الأحد 1/11/2026: اتحالت للخبير\n• الجمعة 20/11/2026: اتسجّل فيها قرار\n" +
-                     "• السبت 12/12/2026: رجعت للمرافعة\n• الأربع 16/12/2026: اتأجلت\n(دي آخر 5 جلسة)",
+                     "• السبت 12/12/2026: رجعت للمرافعة\n• الأربع 16/12/2026: اتأجلت\n(دي آخر الجلسات بس، فيه أقدم منهم)",
             CaseHearings.RenderList(Five with { HearingsTotal = 42 }, Texts()));
 
     [Fact]
@@ -116,8 +116,9 @@ public sealed partial class BookingFlowTests
         }
     }
 
-    private void AsksHearing(string words, string field, int? back = null, int? order = null) =>
-        _script[words] = new("existing_matter", null, "unknown", null, 0.9, CaseField: field, HearingBack: back, HearingOrder: order);
+    private void AsksHearing(string words, string field, int? back = null, int? order = null, IReadOnlyList<HearingPick>? picks = null) =>
+        _script[words] = new("existing_matter", null, "unknown", null, 0.9, CaseField: field,
+            HearingPicks: picks ?? (back is null && order is null ? null : [new HearingPick(order, null, back)]));
 
     private async Task Told()
     {
@@ -222,5 +223,82 @@ public sealed partial class BookingFlowTests
     {
         HearingsOn();
         Assert.Contains("جلسة يوم الأربع 16/12/2026:", await AskedFirstThenProved("قضيتي وصلت لإيه"));
+    }
+}
+
+/// <summary>
+/// DECISIONS v1.122. The owner's test (2026-12-17): «هات اول جلسه خالص في القضيه بعدها اخر جلسه» went to the office: one hearing a
+/// message only. «نفذ اللي اتفقنا عليه»: each hearing he names (up to 3), each with its own lines; the list of them all, the last 10.
+/// </summary>
+public sealed class SeveralHearingsTests
+{
+    private static IReadOnlyDictionary<string, ApprovedText> Texts() =>
+        V121Texts.All.Concat(V122HearingTexts.All).ToDictionary(kv => kv.Key, kv => new ApprovedText(kv.Key, 1, kv.Value, 600, true));
+
+    [Fact]
+    public void The_first_and_the_last_in_his_order() =>
+        Assert.Equal(["2026-10-01", "2026-12-16"], CaseHearings.FindAll([CaseHearingsTests.Five], "اول جلسة وبعدها اخر جلسة",
+            [new HearingPick(1, null, null), new HearingPick(null, 1, null)], null).Select(f => f.Hearing.Date));
+
+    [Fact]
+    public void Two_dates_each_once_and_a_date_with_no_hearing_left_out() =>
+        Assert.Equal(["2026-12-12", "2026-11-01"], CaseHearings.FindAll([CaseHearingsTests.Five],
+            "جلسة 12/12 وجلسة 1/11 وجلسة 5/12 و12/12 تاني", null, null).Select(f => f.Hearing.Date));
+
+    [Fact]
+    public void From_the_end_and_out_of_range() =>
+        Assert.Equal(["2026-12-12"], CaseHearings.FindAll([CaseHearingsTests.Five], "اللي قبل الاخيرة",
+            [new HearingPick(null, 2, null), new HearingPick(9, null, null)], null).Select(f => f.Hearing.Date));
+
+    [Fact]
+    public void Two_hearings_one_title_a_blank_line_between()
+    {
+        var found = CaseHearings.FindAll([CaseHearingsTests.Five], "جلسة 1/10 و12/12", null, null);
+        Assert.Equal("قضية رقم 1520 لسنة 2026 – محكمة القاهرة الجديدة الابتدائية\nجلسة يوم الخميس 1/10/2026: اتأجلت\nلإعلان المدعى عليه\n\n" +
+                     "جلسة يوم السبت 12/12/2026: رجعت للمرافعة\nرجعت للمرافعة بعد تقرير الخبير", CaseHearings.RenderMany(found, Texts()));
+    }
+
+    [Fact]
+    public void Thirty_hearings_the_list_holds_the_last_ten_and_says_there_are_older()
+    {
+        var thirty = Enumerable.Range(0, 30).Select(i => new HeldHearing(new DateOnly(2025, 1, 1).AddDays(7 * i).ToString("yyyy-MM-dd"), "adjourned", null)).ToList();
+        var list = CaseHearings.RenderList(CaseHearingsTests.Five with { Hearings = thirty, HearingsTotal = 30 }, Texts())!;
+        Assert.Equal(10, list.Split('\n').Count(l => l.StartsWith('•')));
+        Assert.EndsWith("(دي آخر الجلسات بس، فيه أقدم منهم)", list);
+        Assert.DoesNotContain("1/1/2025", list);
+    }
+
+    [Fact]
+    public void Five_hearings_all_in_the_list_and_no_older_line() =>
+        Assert.DoesNotContain("أقدم", CaseHearings.RenderList(CaseHearingsTests.Five with { HearingsTotal = 5 }, Texts()));
+}
+
+public sealed partial class BookingFlowTests
+{
+    [Fact]
+    public async Task V122_the_first_and_the_last_hearing_in_one_message()
+    {
+        HearingsOn();
+        await Told();
+        AsksHearing("هات اول جلسه خالص بعدها اخر جلسه", "one_hearing", picks: [new HearingPick(1, null, null), new HearingPick(null, 1, null)]);
+        var d = await Say("هات اول جلسه خالص بعدها اخر جلسه");
+        Assert.Equal([CaseTexts.Reply], Keys(d));
+        var said = Assert.Single(d.Actions).Text!;
+        Assert.StartsWith("قضية رقم 1520 لسنة 2026 – محكمة القاهرة الجديدة الابتدائية\nجلسة يوم الخميس 1/10/2026: اتأجلت", said);
+        Assert.Contains("\n\nجلسة يوم الأربع 16/12/2026: اتأجلت", said);
+        AsksHearing("واللي قبلها؟", "one_hearing", back: 1); // from the last one told
+        Assert.Contains("جلسة يوم السبت 12/12/2026", Assert.Single((await Say("واللي قبلها؟")).Actions).Text);
+    }
+
+    [Fact]
+    public async Task V122_four_hearings_named_three_told_and_the_footer()
+    {
+        HearingsOn();
+        await Told();
+        AsksHearing("جلسة 1/10 و1/11 و20/11 و12/12", "one_hearing");
+        var said = Assert.Single((await Say("جلسة 1/10 و1/11 و20/11 و12/12")).Actions).Text!;
+        Assert.Equal(3, said.Split('\n').Count(l => l.StartsWith("جلسة يوم")));
+        Assert.DoesNotContain("12/12/2026", said);
+        Assert.EndsWith("لو عايز تعرف تفاصيل جلسة منهم، اكتب تاريخها.", said);
     }
 }

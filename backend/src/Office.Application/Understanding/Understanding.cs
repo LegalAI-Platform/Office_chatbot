@@ -198,8 +198,7 @@ public sealed record RawClassification(
     IReadOnlyList<Office.Application.Urf.UrfSaid>? CaseSaid = null,
     bool? Asks = null,
     string? CaseField = null,
-    int? HearingBack = null,
-    int? HearingOrder = null);
+    IReadOnlyList<Office.Application.CaseStatus.HearingPick>? HearingPicks = null);
 
 /// <summary>
 /// v1.52 (phase 1, the owner: «اي الحل الصح المفروض»): where the client stands in this message, read with the whole chat.

@@ -13,13 +13,13 @@ public sealed class CaseSessionStore(HazemDbContext db) : ICaseSessionStore
         DateTimeOffset UpdatedAt, string? ItemsTold, string? HearingTold, string? FirstAsk);
 
     // v1.122: what he asked first, by the AI's code («one_hearing»), as hazem.case_status_sessions.first_ask (jsonb)
-    private sealed record Ask(string Field, string? Words, int? Back, int? Order);
+    private sealed record Ask(string Field, string? Words, IReadOnlyList<HearingPick>? Picks);
 
     private static CaseAsk? Read(string? json) =>
-        json is null || JsonSerializer.Deserialize<Ask>(json) is not { } a || CaseFields.From(a.Field) is not { } f ? null : new CaseAsk(f, a.Words, a.Back, a.Order);
+        json is null || JsonSerializer.Deserialize<Ask>(json) is not { } a || CaseFields.From(a.Field) is not { } f ? null : new CaseAsk(f, a.Words, a.Picks);
 
     private static string? Write(CaseAsk? a) =>
-        a is null ? null : JsonSerializer.Serialize(new Ask(CaseFields.Code(a.Field), a.Words is { Length: > 500 } w ? w[..500] : a.Words, a.Back, a.Order));
+        a is null ? null : JsonSerializer.Serialize(new Ask(CaseFields.Code(a.Field), a.Words is { Length: > 500 } w ? w[..500] : a.Words, a.Picks));
 
     public async Task<CaseSession?> LoadAsync(string waId, CancellationToken ct)
     {

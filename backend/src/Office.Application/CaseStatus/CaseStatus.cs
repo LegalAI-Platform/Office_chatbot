@@ -160,7 +160,7 @@ public sealed record CaseSession(string WaId, CaseStep Step, bool Linked, string
 /// v1.122 (the owner: «Yes, fix it» to his test, 2026-12-17: «قضيتي بتاعت يوم 16/11 حصل فيها ايه» asked for his digits, then
 /// told the case in general): what he asked when the question for his digits began, answered once he is proved, if it can be.
 /// </summary>
-public sealed record CaseAsk(CaseField Field, string? Words, int? Back, int? Order);
+public sealed record CaseAsk(CaseField Field, string? Words, IReadOnlyList<HearingPick>? Picks);
 
 public interface ICaseSessionStore
 {
@@ -802,7 +802,7 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
     /// the texts are not approved, Watheq sent no hearings, the hearing he names is not one (or more than one) of them, or he
     /// asks again what he was just told.
     /// </summary>
-    public async Task<Outcome?> HearingAsync(string waId, CaseField field, string? words, int? back, int? order,
+    public async Task<Outcome?> HearingAsync(string waId, CaseField field, string? words, IReadOnlyList<HearingPick>? picks,
         IReadOnlyDictionary<string, ApprovedText> texts, DateTimeOffset now, CancellationToken ct)
     {
         if (!HearingTexts.On(texts) || !texts.ContainsKey(CaseTexts.Reply)
@@ -827,19 +827,31 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
             })], "case status: all hearings told");
         }
 
-        if (field != CaseField.OneHearing || CaseHearings.Find(told, words, back, order, s.HearingTold) is not { } found
-            || found.Hearing.Date == s.HearingTold)
+        var named = field == CaseField.OneHearing ? CaseHearings.FindAll(told, words, picks, s.HearingTold) : [];
+        if (named.Count == 0 || named is [var again] && again.Hearing.Date == s.HearingTold)
         {
             return null;
         }
 
-        // the last held hearing is the case's last decision: its own lines (with the next hearing), as when he asks for it alone
-        var said = found.IsLast && found.Case.AwaitingDecision is null && found.Case.LastHearing?.Date == found.Hearing.Date
-            ? CaseReply.Render(found.Case, texts, null, CaseField.LastDecision)
-            : CaseHearings.RenderOne(found, texts);
-        await sessions.SaveAsync(s with { UpdatedAt = now, HearingTold = found.Hearing.Date }, ct);
+        string said;
+        if (named is [var found])
+        {
+            // the last held hearing is the case's last decision: its own lines (with the next hearing), as when he asks for it alone
+            said = found.IsLast && found.Case.AwaitingDecision is null && found.Case.LastHearing?.Date == found.Hearing.Date
+                ? CaseReply.Render(found.Case, texts, null, CaseField.LastDecision)
+                : CaseHearings.RenderOne(found, texts);
+        }
+        else
+        {
+            // v1.122 (the owner, 2026-12-17: «اول جلسه… بعدها اخر جلسه»): each hearing he names, up to ManyMax; more: «اكتب تاريخها»
+            said = CaseHearings.RenderMany([.. named.Take(CaseHearings.ManyMax)], texts)
+                   + (named.Count > CaseHearings.ManyMax ? "\n" + texts[HearingTexts.ListFooter].Text : "");
+        }
+
+        var toldNow = named.Take(CaseHearings.ManyMax).ToList();
+        await sessions.SaveAsync(s with { UpdatedAt = now, HearingTold = toldNow[^1].Hearing.Date }, ct);
         return new Outcome([new ReplyStep(CaseTexts.Reply, Fill: new Dictionary<string, string> { ["cases"] = said })],
-            "case status: one hearing told");
+            toldNow.Count == 1 ? "case status: one hearing told" : $"case status: {toldNow.Count} hearings told");
     }
 
     /// <summary>«قضيتي وصلت لإيه» or «📁 أنا موكل حالي»: his cases at once while his last check holds (5 minutes), else the question.</summary>
@@ -899,7 +911,7 @@ public sealed class CaseStatusDesk(IWatheqClient watheq, ICaseSessionStore sessi
         }
 
         var said = ask.Field is CaseField.OneHearing or CaseField.AllHearings
-            ? await HearingAsync(s.WaId, ask.Field, ask.Words, ask.Back, ask.Order, texts, now, ct)
+            ? await HearingAsync(s.WaId, ask.Field, ask.Words, ask.Picks, texts, now, ct)
             : await FieldAsync(s.WaId, ask.Field, texts, settings, now, ct);
         return said is null ? null : said with { Note = $"{said.Note} (asked first)" };
     }

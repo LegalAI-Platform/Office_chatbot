@@ -53,7 +53,18 @@ public static class HearingTexts
     };
 }
 
-/// <summary>v1.122: the hearing he names, and the hearings said, from Watheq's «hearings» only.</summary>
+/// <summary>
+/// v1.122 (the owner, 2026-12-17: «هات اول جلسه خالص في القضيه بعدها اخر جلسه»): one hearing he names by its place, as the AI reads
+/// it: <see cref="Order"/> from the first («أول جلسة» = 1), <see cref="FromEnd"/> from the last («آخر جلسة» = 1), or <see cref="Back"/>
+/// before the hearing he was told last («اللي قبلها» = 1). Only one of them.
+/// </summary>
+public sealed record HearingPick(int? Order, int? FromEnd, int? Back)
+{
+    public override string ToString() =>
+        Order is { } o ? $"order {o}" : FromEnd is { } e ? $"from_end {e}" : Back is { } b ? $"back {b}" : "none";
+}
+
+/// <summary>v1.122: the hearings he names, and the hearings said, from Watheq's «hearings» only.</summary>
 public static partial class CaseHearings
 {
     /// <summary>A hearing of one of his cases: the case, the hearing, and whether it is the case's last held one.</summary>
@@ -67,51 +78,82 @@ public static partial class CaseHearings
     /// of his cases has, and only one; else, with one case only, the AI's count: <paramref name="order"/> from the first («أول
     /// جلسة» = 1), or <paramref name="back"/> before the hearing he was told last (<paramref name="told"/>, else the last held one).
     /// </summary>
-    public static Found? Find(IReadOnlyList<WatheqCase> cases, string? words, int? back, int? order, string? told)
+    public static Found? Find(IReadOnlyList<WatheqCase> cases, string? words, int? back, int? order, string? told) =>
+        FindAll(cases, words, [new HearingPick(order, null, back)], told) is [var one] ? one : null;
+
+    /// <summary>
+    /// v1.122 (the owner, 2026-12-17): the hearings he names, in his order, each once (none: the office answers): each date in his
+    /// words that one held hearing of his cases has, and only one; then, with one case only, each of the AI's picks (<see
+    /// cref="HearingPick"/>). A day or a pick that names no hearing is left out.
+    /// </summary>
+    public static IReadOnlyList<Found> FindAll(IReadOnlyList<WatheqCase> cases, string? words, IReadOnlyList<HearingPick>? picks, string? told)
     {
+        var found = new List<Found>();
+        void Add(Found f)
+        {
+            if (!found.Any(x => ReferenceEquals(x.Case, f.Case) && x.Hearing.Date == f.Hearing.Date))
+            {
+                found.Add(f);
+            }
+        }
+
         var all = cases.SelectMany(c => Held(c).Select((h, i) => (c, h, i, n: Held(c).Count))).ToList();
         if (all.Count == 0)
         {
-            return null;
+            return found;
         }
 
-        var days = Days(words);
-        if (days.Count > 0)
+        foreach (var day in Days(words))
         {
             var hits = all.Where(x => DateOnly.TryParseExact(x.h.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
-                                      && days.Any(s => s.Day == d.Day && s.Month == d.Month && (s.Year is null || s.Year == d.Year))).ToList();
-            return hits.Count == 1 ? new Found(hits[0].c, hits[0].h, hits[0].i == hits[0].n - 1) : null;
+                                      && day.Day == d.Day && day.Month == d.Month && (day.Year is null || day.Year == d.Year)).ToList();
+            if (hits.Count == 1)
+            {
+                Add(new Found(hits[0].c, hits[0].h, hits[0].i == hits[0].n - 1));
+            }
         }
 
         var withHearings = cases.Where(c => Held(c).Count > 0).ToList();
-        if (withHearings.Count != 1)
+        if (withHearings.Count != 1 || picks is null)
         {
-            return null;
+            return found;
         }
 
         var c1 = withHearings[0];
         var list = Held(c1);
-        int? at = null;
-        if (order is >= 1)
+        foreach (var pick in picks)
         {
-            at = order - 1;
-        }
-        else if (back is >= 1)
-        {
-            var from = told is null ? -1 : list.ToList().FindIndex(h => h.Date == told);
-            at = (from < 0 ? list.Count - 1 : from) - back;
+            int? at = null;
+            if (pick.Order is >= 1)
+            {
+                at = pick.Order - 1;
+            }
+            else if (pick.FromEnd is >= 1)
+            {
+                at = list.Count - pick.FromEnd;
+            }
+            else if (pick.Back is >= 1)
+            {
+                var from = told is null ? -1 : list.ToList().FindIndex(h => h.Date == told);
+                at = (from < 0 ? list.Count - 1 : from) - pick.Back;
+            }
+
+            if (at is { } k && k >= 0 && k < list.Count)
+            {
+                Add(new Found(c1, list[k], k == list.Count - 1));
+            }
         }
 
-        return at is { } k && k >= 0 && k < list.Count ? new Found(c1, list[k], k == list.Count - 1) : null;
+        return found;
     }
 
     /// <summary>A past hearing: the case's title, «جلسة يوم …: اتأجلت», the office's text for him, and after a judgment the lawyer.</summary>
-    public static string RenderOne(Found f, IReadOnlyDictionary<string, ApprovedText> texts)
+    public static string RenderOne(Found f, IReadOnlyDictionary<string, ApprovedText> texts, bool title = true, bool lawyer = true)
     {
         var h = f.Hearing;
         var lines = new List<string?>
         {
-            CaseReply.Title(f.Case, texts),
+            title ? CaseReply.Title(f.Case, texts) : null,
             CaseReply.Line(texts, HearingTexts.One,
                 [("date", CaseReply.Date(h.Date)), ("decision", texts[HearingTexts.Short(h.Decision)].Text)]),
         };
@@ -120,7 +162,7 @@ public static partial class CaseHearings
             lines.Add(CaseReply.Clean(h.DecisionText));
         }
 
-        if (h.Decision == "judgment")
+        if (lawyer && h.Decision == "judgment")
         {
             lines.Add(texts[CaseTexts.SuggestLawyer].Text);
         }
@@ -128,21 +170,46 @@ public static partial class CaseHearings
         return string.Join("\n", lines.Where(l => !string.IsNullOrWhiteSpace(l)));
     }
 
+    /// <summary>
+    /// v1.122 (the owner, 2026-12-17): the hearings he names, each with its own lines, in one message: each case's title once, a
+    /// blank line between hearings, the lawyer once after any judgment.
+    /// </summary>
+    public static string RenderMany(IReadOnlyList<Found> found, IReadOnlyDictionary<string, ApprovedText> texts)
+    {
+        var blocks = new List<string>();
+        WatheqCase? last = null;
+        foreach (var f in found)
+        {
+            blocks.Add(RenderOne(f, texts, title: !ReferenceEquals(f.Case, last), lawyer: false));
+            last = f.Case;
+        }
+
+        var said = string.Join("\n\n", blocks);
+        return found.Any(f => f.Hearing.Decision == "judgment") ? $"{said}\n{texts[CaseTexts.SuggestLawyer].Text}" : said;
+    }
+
+    /// <summary>The most hearings in the list of them all, and the most told in one message when he names several.</summary>
+    public const int ListMax = 10;
+    public const int ManyMax = 3;
+
     /// <summary>A case's hearings, one line each («• الأحد 1/11/2026: اتأجلت»), under its title; null when Watheq sent none.</summary>
     public static string? RenderList(WatheqCase c, IReadOnlyDictionary<string, ApprovedText> texts)
     {
-        var list = Held(c);
-        if (list.Count == 0)
+        var held = Held(c);
+        if (held.Count == 0)
         {
             return null;
         }
 
+        // the owner, 2026-12-17 («افرض مثلا في 30 جلسة»): the last ListMax only; an older one he asks by its date or its place
+        var list = held.Skip(Math.Max(0, held.Count - ListMax)).ToList();
+
         var lines = new List<string?> { CaseReply.Title(c, texts), texts[HearingTexts.ListTitle].Text };
         lines.AddRange(list.Select(h => CaseReply.Line(texts, HearingTexts.ListLine,
             [("date", CaseReply.Date(h.Date)), ("decision", texts[HearingTexts.Short(h.Decision)].Text)])));
-        if (c.HearingsTotal is { } total && total > list.Count)
+        if (Math.Max(c.HearingsTotal ?? 0, held.Count) > list.Count)
         {
-            lines.Add(CaseReply.Line(texts, HearingTexts.ListMore, [("count", list.Count.ToString(CultureInfo.InvariantCulture))]));
+            lines.Add(texts[HearingTexts.ListMore].Text); // «(دي آخر الجلسات بس، فيه أقدم منهم)»: no count, right for any number
         }
 
         return string.Join("\n", lines.Where(l => !string.IsNullOrWhiteSpace(l)));
