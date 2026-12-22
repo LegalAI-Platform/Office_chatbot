@@ -111,9 +111,26 @@ public static class WriterPrompt
 /// <summary>v1.41: the writer through Anthropic (the classifier's key), its output held to the schema.</summary>
 public sealed class AnthropicReplyWriter(IOptions<HazemOptions> options, TimeProvider clock) : IReplyWriter
 {
-    /// <summary>v1.58: Anthropic's usage as a priced split.</summary>
-    internal static Office.Application.Costs.TokenUsage ModelTokens(Usage u) =>
-        new((int)u.InputTokens, (int)(u.CacheReadInputTokens ?? 0), (int)(u.CacheCreationInputTokens ?? 0), (int)u.OutputTokens);
+    /// <summary>v1.58: Anthropic's usage as a priced split. 2026-12-22: with the part of the cache write that lives an hour.</summary>
+    public static Office.Application.Costs.TokenUsage ModelTokens(Usage u) =>
+        new((int)u.InputTokens, (int)(u.CacheReadInputTokens ?? 0), (int)(u.CacheCreationInputTokens ?? 0), (int)u.OutputTokens,
+            OneHourWrite(u));
+
+    /// <summary>
+    /// 2026-12-22: the tokens written to the cache for an hour (usage.cache_creation.ephemeral_1h_input_tokens). Only the cost
+    /// report reads it, so a provider that leaves the split out (OpenRouter may) counts as five minutes instead of failing the call.
+    /// </summary>
+    private static int OneHourWrite(Usage u)
+    {
+        try
+        {
+            return (int)(u.CacheCreation?.Ephemeral1hInputTokens ?? 0);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return 0;
+        }
+    }
 
     private const int MaxTokens = 1024;
     private AnthropicClient? _client;

@@ -282,6 +282,21 @@ The set's misses: 48 and 192 (a service or a booking asked as a question → off
 138 (an ad question → office_info) and 230 «بحبك» → off_topic (the pending abuse fix). The Anthropic key made on
 2026-10-28 expires on 2026-11-27.
 
+**2026-12-22: back to Anthropic directly, and the classifier's prompt cached for an hour.** OpenRouter's credits ran out at
+14:15 (every classification fell back to `other: error`; the writer, on Haiku, still went through). The owner brought a new
+Anthropic key: `ANTHROPIC_BASE_URL=https://api.anthropic.com`, `ANTHROPIC_MODEL=claude-opus-5-5`, `ai.writer_model=claude-haiku-5-5`.
+The first key belonged to an organization the identity check still blocks: Anthropic listed the models with it (200) but
+refused every message (403 `permission_error`, «This organization can't receive replies from Claude right now»). So a key is
+checked with a real message, never with the model list.
+The prompt (about 18,500 tokens, the same for every client) is now cached with `"ttl": "1h"`
+(`AnthropicIntentClassifier.SystemPrompt`). With five minutes, 131 of the 349 classifications of 2026-12-09…22 came more than
+five minutes after the one before and wrote the prompt again; the classifier cost $15.60 instead of $28.50 without the cache.
+An hour's write costs twice the input (five minutes: a quarter more). Replayed on the same calls: about 25% less if a read keeps
+the hour going (as it does for five minutes), about 6% less if only a write starts it. The cost report prices the hour's part of
+a write (`usage.cache_creation.ephemeral_1h_input_tokens`, `TokenUsage.CacheWrite1h`) at twice the input; a provider that leaves
+the split out (OpenRouter may) is priced as five minutes. The writer, the reviewer and the case writer (Haiku, 3% of the cost)
+keep five minutes.
+
 ### v1.27: abuse before the scope (`classify-v11`, Claude Opus 5.5, 2026-10-28)
 
 v10's scope pulled sexual requests without an explicit word («أنا محتاج واحدة أنام معاها»، «عايز بنت لليلة») to off_topic, and
