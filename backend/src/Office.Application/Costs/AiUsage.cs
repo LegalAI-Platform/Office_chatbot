@@ -7,8 +7,10 @@ namespace Office.Application.Costs;
 /// <summary>
 /// What one call used: <see cref="Uncached"/> input tokens at the full price, <see cref="CacheRead"/> read from the prompt cache
 /// (a twentieth of it), <see cref="CacheWrite"/> written to it (a quarter more), and the <see cref="Output"/>.
+/// 2026-12-22: <see cref="CacheWrite1h"/> is the part of <see cref="CacheWrite"/> written to live an hour (the classifier's prompt),
+/// which Anthropic prices at twice the input; the rest of the write lives five minutes.
 /// </summary>
-public sealed record TokenUsage(int Uncached, int CacheRead, int CacheWrite, int Output)
+public sealed record TokenUsage(int Uncached, int CacheRead, int CacheWrite, int Output, int CacheWrite1h = 0)
 {
     public int Input => Uncached + CacheRead + CacheWrite;
 }
@@ -37,10 +39,14 @@ public static class AiUsageKind
 /// <summary>
 /// The price of a model per million tokens (USD): input, output, cache read, cache write (five minutes, a quarter more than the
 /// input). Anthropic's published prices; a model not listed has no cost (its tokens are still counted, the panel says «بدون سعر»).
+/// A write that lives an hour costs twice the input (2026-12-22, Anthropic's prompt caching pricing, every model).
 /// Voice-note transcripts (OpenAI Whisper, in n8n) are not counted here.
 /// </summary>
 public static class AiPrices
 {
+    /// <summary>2026-12-22: a cache write that lives an hour, as a multiple of the input price.</summary>
+    public const decimal OneHourWriteTimesInput = 2m;
+
     private sealed record Price(decimal Input, decimal Output, decimal CacheRead, decimal CacheWrite);
 
     // longest id first: «claude-opus-5-5» before «claude-opus-5»
@@ -63,7 +69,9 @@ public static class AiPrices
         {
             if (model.StartsWith(id, StringComparison.Ordinal))
             {
-                return (t.Uncached * p.Input + t.CacheRead * p.CacheRead + t.CacheWrite * p.CacheWrite + t.Output * p.Output) / 1_000_000m;
+                var hour = Math.Clamp(t.CacheWrite1h, 0, t.CacheWrite);
+                return (t.Uncached * p.Input + t.CacheRead * p.CacheRead + (t.CacheWrite - hour) * p.CacheWrite
+                    + hour * p.Input * OneHourWriteTimesInput + t.Output * p.Output) / 1_000_000m;
             }
         }
 

@@ -74,6 +74,16 @@ public sealed class AnthropicIntentClassifier(IOptions<HazemOptions> options, Ti
 
     private static Office.Application.Costs.TokenUsage Tokens(Usage u) => AnthropicReplyWriter.ModelTokens(u);
 
+    /// <summary>
+    /// The prompt as the system block, cached for an hour (2026-12-22, the owner: «اه، جهّزه»). The prompt (about 18,500 tokens) is
+    /// the same for every client, so one client's message keeps it warm for the next. With five minutes, 131 of the 349 calls of
+    /// 2026-12-09…22 came too late and wrote it again (a quarter above the input price). An hour's write costs twice the input;
+    /// replayed on the same calls it is about 25% less for the classifier if a read keeps the hour going (as it does for five
+    /// minutes), and about 6% less if only a write starts it (Anthropic's page says it for five minutes only). Less either way.
+    /// </summary>
+    public static List<TextBlockParam> SystemPrompt(HazemSettings settings) =>
+        [new() { Text = OpenAiIntentClassifier.PromptFor(settings), CacheControl = new CacheControlEphemeral { Ttl = Ttl.Ttl1h } }];
+
     public async Task<ClassifierOutcome> ClassifyAsync(string text, HazemSettings settings, CancellationToken ct)
     {
         var o = options.Value;
@@ -95,7 +105,7 @@ public sealed class AnthropicIntentClassifier(IOptions<HazemOptions> options, Ti
             {
                 Model = o.AnthropicModel,
                 MaxTokens = MaxTokens,
-                System = new List<TextBlockParam> { new() { Text = OpenAiIntentClassifier.PromptFor(settings), CacheControl = new CacheControlEphemeral() } },
+                System = SystemPrompt(settings),
                 Messages = [new() { Role = Role.User, Content = text }],
                 OutputConfig = new OutputConfig { Effort = Effort.Low, Format = new JsonOutputFormat { Schema = OpenAiIntentClassifier.CaseSaidOn(settings) ? SchemaCaseSaid : Schema } },
             }, budget.Token);
