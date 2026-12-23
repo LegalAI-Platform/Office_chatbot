@@ -2,7 +2,8 @@
 # The monthly restore drill (TASK 13, DECISIONS v1.18): the latest backup of every database goes into a throwaway
 # database (the same tables as the live one, then dropped), and every file of the latest manifest is fetched,
 # decrypted and checked. Recorded in hazem.ops_runs; the healthcheck fails when the last drill failed or is older
-# than 35 days. Nothing live is touched.
+# than 35 days. Nothing live is touched. With the off-site copy set up (backup-offsite), the same again from there: what
+# would be left if this server were gone.
 #   restore-drill            run it now
 #   restore-drill --if-due   only when the last drill that worked is 28 days old or more (the nightly job)
 set -euo pipefail
@@ -34,6 +35,19 @@ log "Drill: the files ..."
 restore files latest
 checked=$((checked + 1))
 
+if offsite_any; then
+  for db in office n8n chatwoot; do
+    step="offsite_$db"
+    log "Drill: $db, from the off-site copy ..."
+    restore "$db" latest "drill_${db}_$(date '+%Y%m%d%H%M%S')" --drop-after-verify --structure-only --offsite
+    checked=$((checked + 1))
+  done
+  step="offsite_files"
+  log "Drill: the files, from the off-site copy ..."
+  restore files latest --offsite
+  checked=$((checked + 1))
+fi
+
 trap - EXIT
 ops_finish "$run" true NULL "$checked"
-log "Drill complete: the three databases and the files restore."
+log "Drill complete: the three databases and the files restore$(offsite_any && echo ", from here and from the off-site copy")."

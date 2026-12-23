@@ -1,0 +1,123 @@
+#!/bin/bash
+# The backups' copy off this server (T-15): tonight's encrypted backups go to an S3 bucket elsewhere (Cloudflare R2).
+# Everything is already encrypted with BACKUP_ENCRYPTION_KEY: the other side can read nothing. Off until OFFSITE_S3_* is set.
+#
+#   s3://<OFFSITE_S3_BUCKET>/hazem/<Monday's date>/postgres/<db>/...      the newest dump of every database, each night
+#                                                 /files/objects/<kid>/...  every file the newest manifest names
+#                                                 /files/manifests/...      the manifest, last: a week that has one is complete
+#
+# Every week starts a new, complete set. So the bucket's own rules are by age alone (a lock of 38 days, deleted after 40:
+# docs/runbooks/backup-offsite.md), and a file kept for years is never older there than its week. This script never
+# deletes and never overwrites: whoever takes over this server cannot destroy the copies made before.
+#
+# When it works it calls BACKUP_PING_URL (Healthchecks.io): no call for a day = an e-mail from outside, even when this
+# server, cron or Docker is what stopped. A failure is recorded as a failed backup: the managers see it in the bell.
+#   backup-offsite           copy now
+#   backup-offsite --age     hours since the newest copy there (-1: none)
+set -euo pipefail
+source /usr/local/bin/_lib
+
+if ! offsite_any; then
+  [[ "${1:-}" == "--age" ]] && { echo "-1"; exit 0; }
+  echo "OFFSITE: not set up (OFFSITE_S3_* is empty): the backups are on this server only."
+  exit 0
+fi
+
+hours_since() {  # a name with _YYYYmmdd-HHMMSS -> whole hours since then
+  local t; t="$(sed -nE 's/.*_([0-9]{4})([0-9]{2})([0-9]{2})-([0-9]{2})([0-9]{2})([0-9]{2}).*/\1-\2-\3 \4:\5:\6/p' <<< "$1")"
+  [[ -n "$t" ]] || { echo 999999; return; }
+  echo $(( ($(date +%s) - $(date -d "$t" +%s)) / 3600 ))
+}
+
+if [[ "${1:-}" == "--age" ]]; then
+  offsite_ready || die "OFFSITE_S3_*: some are set and some are empty"
+  all="$(offsite_list "$OFFSITE_PREFIX/")"   # a failure stops here (exit 1): it is not «never ran»
+  newest="$(cut -f1 <<< "$all" | grep '/files/manifests/' | sort | tail -1 || true)"
+  if [[ -n "$newest" ]]; then hours_since "$newest"; else echo "-1"; fi
+  exit 0
+fi
+
+step="settings"
+work="$(mktemp -d)"
+ping() { [[ -z "${BACKUP_PING_URL:-}" ]] || curl -fsS -m 15 --retry 3 -o /dev/null "${BACKUP_PING_URL%/}$1" || log "the ping failed (BACKUP_PING_URL)"; }
+failed() {
+  trap - EXIT
+  rm -rf "$work"
+  echo "OFFSITE FAILED at $step." >&2
+  ping /fail
+  ops_finish "$(ops_start backup || true)" false NULL NULL "offsite_failed_at_$step"
+  exit 1
+}
+trap failed EXIT
+
+need_backup_key
+offsite_ready || die "OFFSITE_S3_*: all four are needed (endpoint, bucket, key id, secret)"
+kid="$(backup_kid)"
+week="$OFFSITE_PREFIX/$(date -d "$(( $(date +%u) - 1 )) days ago" '+%Y-%m-%d')"
+dest="s3://$OFFSITE_S3_BUCKET/$week"
+
+# ---------- what tonight's copy is made of ----------
+step="list_here"
+s3_as backup s3api list-objects-v2 --bucket "$BUCKET_BACKUPS" --output json \
+  | jq -r '(.Contents // [])[] | [.Key, (.Size|tostring)] | @tsv' | LC_ALL=C sort > "$work/here.tsv"
+cut -f1 "$work/here.tsv" > "$work/here.keys"
+
+: > "$work/want.keys"
+for db in office n8n chatwoot; do
+  step="newest_$db"
+  key="$(grep -E "^postgres/$db/.*\.dump\.enc$" "$work/here.keys" | tail -1 || true)"
+  [[ -n "$key" ]] || die "no backup of $db yet"
+  # An old dump copied again would look like a backup that works: it is a failure.
+  [[ "$(hours_since "$key")" -lt 26 ]] || die "the newest backup of $db is older than 26 hours"
+  echo "$key" >> "$work/want.keys"
+done
+step="newest_files"
+manifest="$(grep -E "^files/manifests/manifest_[0-9-]+_${kid}\.json\.enc$" "$work/here.keys" | tail -1 || true)"
+[[ -n "$manifest" ]] || die "no manifest of the files yet"
+[[ "$(hours_since "$manifest")" -lt 26 ]] || die "the newest manifest of the files is older than 26 hours"
+s3_as backup s3 cp --only-show-errors "s3://$BUCKET_BACKUPS/$manifest" "$work/m.enc"
+decrypt_file "$work/m.enc" "$work/m.json"
+jq -r --arg k "$kid" '.objects[] | "files/objects/\($k)/\(.sha).enc"' "$work/m.json" >> "$work/want.keys"
+LC_ALL=C sort -u -o "$work/want.keys" "$work/want.keys"
+
+step="list_there"
+there() { offsite_list "$week/" | sed "s#^$week/##" | LC_ALL=C sort > "$work/there.tsv"; }
+there
+cut -f1 "$work/there.tsv" | LC_ALL=C comm -23 "$work/want.keys" - > "$work/new.keys"
+
+# ---------- the copy: 300 at a time, through a folder that is emptied each time ----------
+step="copy"
+split -l 300 "$work/new.keys" "$work/part."
+for part in "$work"/part.*; do
+  [[ -s "$part" ]] || continue
+  include=()
+  while read -r key; do include+=(--include "$key"); done < "$part"
+  mkdir "$work/stage"
+  s3_as backup s3 cp --recursive --only-show-errors "s3://$BUCKET_BACKUPS/" "$work/stage/" --exclude '*' "${include[@]}"
+  s3_offsite s3 cp --recursive --only-show-errors "$work/stage/" "$dest/"
+  rm -rf "$work/stage"
+done
+
+# ---------- is it all there, every byte count the same? The manifest goes last ----------
+verify() {  # verify KEYS_FILE
+  there
+  LC_ALL=C join -t $'\t' "$1" "$work/here.tsv" > "$work/expected.tsv"
+  [[ "$(wc -l < "$1")" == "$(wc -l < "$work/expected.tsv")" ]] || die "a file the manifest names is missing from office-backups"
+  local missing; missing="$(LC_ALL=C comm -23 "$work/expected.tsv" "$work/there.tsv" | wc -l | tr -d ' ')"
+  [[ "$missing" == "0" ]] || die "$missing file(s) missing or of another size off-site"
+}
+step="verify"
+verify "$work/want.keys"
+step="manifest"
+echo "$manifest" > "$work/manifest.key"
+cut -f1 "$work/there.tsv" > "$work/there.keys"
+if ! grep -qxF "$manifest" "$work/there.keys"; then
+  s3_offsite s3 cp --only-show-errors "$work/m.enc" "$dest/$manifest"
+fi
+verify "$work/manifest.key"
+
+trap - EXIT
+bytes="$(awk -F'\t' '{s += $2} END {print s + 0}' "$work/there.tsv")"
+echo "OFFSITE OK: $(wc -l < "$work/new.keys" | tr -d ' ') new, $(wc -l < "$work/there.tsv" | tr -d ' ') files ($((bytes / 1048576)) MB) in $week."
+rm -rf "$work"
+ping ""
