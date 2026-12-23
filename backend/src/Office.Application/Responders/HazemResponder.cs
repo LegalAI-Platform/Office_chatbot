@@ -1925,6 +1925,25 @@ public sealed class HazemResponder(
         /// <summary>B-11: «عايز جواز / طلاق عرفي»: a new case, or the one already running picks up where it was.</summary>
         private void StartUrf(string kind)
         {
+            // 2026-12-23 (Chatwoot conversation 660; the owner: «اهم حاجه حل عام»): every way into an Urfi case ends here, so
+            // here a case of this kind refused in the last 24 hours (B-11.1) is never started again empty, whatever the AI read
+            // the message as («يعني مطلوب حد من اهل الزوجه كشاهد؟» was office_info and asked the ages twice more). What the
+            // message changes goes on from the refused case, with every answer it holds (v1.72, v1.114); anything else gets the
+            // closing text that says the rule, twice at most, then silence (B-11.1).
+            if (ageRefusal?.Case is { } refused && refused.Kind == kind)
+            {
+                if (WithUrfFacts(refused) is { State: not (UrfCase.RejectedAge or UrfCase.RejectedGuardian) } again)
+                {
+                    Reopen(refused, again);
+                }
+                else if (ageRefusal.ClosingReplies < UrfRules.MaxClosingReplies)
+                {
+                    plan.Say(ageRefusal.ClosingKey);
+                }
+
+                return;
+            }
+
             Check(Intake.MoveTo(IntakeState.InServiceFlow));
             if (urfOpen?.FirstOrDefault(c => c.Kind == kind) is { } open) // one running case per kind (urf_cases_one_open)
             {
