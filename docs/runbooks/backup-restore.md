@@ -17,6 +17,8 @@ The backups run every night at 03:00 (`scripts/windows/nightly.ps1`, README «Ni
 log scan and, once a month, a **restore drill** (every database restored into a throwaway one, every file decrypted
 and checked). A failure reaches the managers in the panel's bell and by e-mail.
 
+The copy off this server, and restoring from it: [backup-offsite.md](backup-offsite.md).
+
 ## Commands
 
 ```powershell

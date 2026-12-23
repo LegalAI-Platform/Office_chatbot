@@ -5,6 +5,7 @@
 #   restore list [office|n8n|chatwoot|files]
 #   restore <office|n8n|chatwoot> <latest|FILE_NAME> [TARGET_DB] [--drop-after-verify] [--structure-only]
 #   restore files <latest|MANIFEST_NAME> [--into-live]
+#   ... --offsite[=YYYY-MM-DD]   from the copy off this server (backup-offsite): its newest complete week, or that one
 #
 # A database goes into a NEW database (TARGET_DB defaults to <db>_restore_<YYYYmmdd_HHMMSS>), then every table's row
 # count is compared with the live one (--structure-only: the same tables; the monthly drill, the data has moved on).
@@ -13,16 +14,26 @@
 set -euo pipefail
 source /usr/local/bin/_lib
 
-usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
+usage() { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
+
+rest=()
+for a in "$@"; do
+  case "$a" in
+    --offsite) src_offsite ;;
+    --offsite=*) src_offsite "${a#*=}" ;;
+    *) rest+=("$a") ;;
+  esac
+done
+set -- "${rest[@]}"
 
 [[ $# -ge 1 ]] || usage
 if [[ "$1" == "list" ]]; then
   for what in ${2:-office n8n chatwoot files}; do
     echo "== $what"
     if [[ "$what" == "files" ]]; then
-      s3_as backup s3 ls "s3://$BUCKET_BACKUPS/files/manifests/" | sort
+      src_s3 s3 ls "$SRC_URL/files/manifests/" | sort
     else
-      s3_as backup s3 ls "s3://$BUCKET_BACKUPS/postgres/$what/" | sort
+      src_s3 s3 ls "$SRC_URL/postgres/$what/" | sort
     fi
   done
   exit 0
@@ -50,10 +61,10 @@ if [[ "$what" == "files" ]]; then
   need_backup_key
   if [[ "$name" == "latest" ]]; then
     # The newest manifest made with this key (an older key's needs that key: docs/runbooks/secrets.md).
-    name="$(backups_list "files/manifests/" | grep -E "_$(backup_kid)\.json\.enc$" | sed 's#^files/manifests/##' | sort | tail -1 || true)"
+    name="$(src_list "files/manifests/" | grep -E "_$(backup_kid)\.json\.enc$" | sed 's#^files/manifests/##' | sort | tail -1 || true)"
     [[ -n "$name" ]] || die "no file backups made with this BACKUP_ENCRYPTION_KEY"
   fi
-  s3_as backup s3 cp --only-show-errors "s3://$BUCKET_BACKUPS/files/manifests/$name" "$work/m.enc"
+  src_s3 s3 cp --only-show-errors "$SRC_URL/files/manifests/$name" "$work/m.enc"
   decrypt_file "$work/m.enc" "$work/m.json" || die "the manifest cannot be decrypted: wrong BACKUP_ENCRYPTION_KEY?"
   kid="$(jq -r '.kid // empty' "$work/m.json")"
   jq -r '.objects[] | [.b, .k, .sha] | @tsv' "$work/m.json" > "$work/m.tsv"
@@ -61,14 +72,14 @@ if [[ "$what" == "files" ]]; then
   while IFS=$'\t' read -r b k sha; do
     [[ -n "$k" ]] || continue
     total=$((total + 1))
-    if ! s3_as backup s3 cp --only-show-errors "s3://$BUCKET_BACKUPS/files/objects/${kid:+$kid/}$sha.enc" "$work/o.enc" 2>/dev/null \
+    if ! src_s3 s3 cp --only-show-errors "$SRC_URL/files/objects/${kid:+$kid/}$sha.enc" "$work/o.enc" 2>/dev/null \
        || ! decrypt_file "$work/o.enc" "$work/o" 2>/dev/null \
        || [[ "$(sha256sum "$work/o" | cut -d' ' -f1)" != "$sha" ]]; then
       bad=$((bad + 1)); rm -f "$work/o.enc" "$work/o"; continue
     fi
     ok=$((ok + 1))
     # Put back only a file the office no longer has (a 404); any other answer leaves the live file alone.
-    if $into_live && s3_as n8n s3api head-object --bucket "$b" --key "$k" 2>&1 | grep -qiE 'Not Found|404'; then
+    if $into_live && s3_gone n8n "$b" "$k"; then
       s3_as n8n s3 cp --only-show-errors "$work/o" "s3://$b/$k"
       back=$((back + 1))
     fi
@@ -94,7 +105,7 @@ fi
 sql() { local d="$1"; shift; PGPASSWORD="$pw" psql -h "$host" -U "$user" -d "$d" -v ON_ERROR_STOP=1 --no-psqlrc -qAt "$@"; }
 
 if [[ "$name" == "latest" ]]; then
-  name="$(s3_as backup s3 ls "s3://$BUCKET_BACKUPS/postgres/$db/" | awk '{print $4}' | sort | tail -1)"
+  name="$(src_s3 s3 ls "$SRC_URL/postgres/$db/" | awk '{print $4}' | sort | tail -1)"
   [[ -n "$name" ]] || die "no backups found for $db"
 fi
 
@@ -102,7 +113,7 @@ exists="$(sql postgres -c "SELECT count(*) FROM pg_database WHERE datname = '$ta
 [[ "$exists" == "0" ]] || die "database $target already exists"
 
 log "Downloading $name ..."
-s3_as backup s3 cp --only-show-errors "s3://$BUCKET_BACKUPS/postgres/$db/$name" "$work/$name"
+src_s3 s3 cp --only-show-errors "$SRC_URL/postgres/$db/$name" "$work/$name"
 dump="$work/$name"
 if [[ "$name" == *.enc ]]; then
   need_backup_key

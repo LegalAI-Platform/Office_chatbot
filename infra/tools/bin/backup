@@ -82,7 +82,7 @@ while IFS=$'\t' read -r b k etag size; do
   if [[ -z "$sha" ]] || ! grep -qx "$sha" "$work/have.txt"; then
     if ! s3_as backup s3 cp --only-show-errors "s3://$b/$k" "$work/obj" 2>"$work/cp.err"; then
       # Gone since the listing (n8n removes a late file): not in tonight's manifest. Anything else stops the run.
-      if s3_as backup s3api head-object --bucket "$b" --key "$k" 2>&1 | grep -qiE 'Not Found|404'; then
+      if s3_gone backup "$b" "$k"; then
         vanished=$((vanished + 1))
         continue
       fi

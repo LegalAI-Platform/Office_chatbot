@@ -173,8 +173,9 @@ need the same `.env` (the same passwords and keys open the same data).
   and a restore drill every 28 days. Failures reach the managers (bell + e-mail). Log: `/home/office/nightly.log`.
 - Encryption key `BACKUP_ENCRYPTION_KEY`: without it no backup can be read; the owner keeps a copy off the machine.
 - `deploy.sh` also backs up before every deploy.
-- *Planned:* an off-site copy (Cloudflare R2, free up to 10 GB) — today the backups are on the same disk as the
-  data, so losing the VPS loses both. Until then, `backup-export` to another machine from time to time.
+- The off-site copy (Cloudflare R2, free up to 10 GB): `backup-offsite`, each night after the backup, **once the owner sets
+  it up** ([`runbooks/backup-offsite.md`](runbooks/backup-offsite.md)). Until then the backups are on the same disk as the
+  data, so losing the VPS loses both.
 
 Details: [`runbooks/backup-restore.md`](runbooks/backup-restore.md).
 

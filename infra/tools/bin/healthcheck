@@ -393,6 +393,16 @@ for job in "backup:26:the nightly backup" "drill:840:the monthly restore drill" 
     check "$what worked within the last $hours hours" bash -c "[[ $ago -ge 0 && $ago -lt $hours ]]"
   fi
 done
+if ! offsite_any; then
+  warn "the backups have no copy off this server (OFFSITE_S3_* is empty, docs/runbooks/backup-offsite.md)"
+else
+  age="$(backup-offsite --age 2>/dev/null || echo error)"
+  if [[ "$age" == "-1" ]]; then
+    warn "the off-site copy has never run yet (docker compose run --rm --no-deps tools backup-offsite)"
+  else
+    check "the backups' off-site copy is less than 26 hours old" bash -c "[[ '$age' =~ ^[0-9]+$ && '$age' -lt 26 ]]"
+  fi
+fi
 if curl -fsS -m 5 http://edge:8081/healthz >/dev/null 2>&1; then
   # n8n answers it (its own JSON, a 404 too while META-WA-INBOUND is inactive), never the edge's own HTML 404.
   check "the edge lets Meta's WhatsApp webhook through to n8n" \
